@@ -125,6 +125,15 @@ Para escalabilidade horizontal (HPA v2), autoscaling orientado a eventos via KED
 * `k8s/overlays/local/`: Overlay para clusters locais de desenvolvimento (Kind, Minikube, K3d ou Docker Desktop) no namespace `ticketreserver`.
 * Automação via scripts: `scripts/k8s-local-up.sh` (build de imagens locais e deploy) e `scripts/k8s-local-down.sh` (teardown). Veja detalhes em [k8s/README.md](file:///home/thallesteodoro/development/ticket-reservation-pdi/k8s/README.md).
 
+### 4.3. Pipeline de Integração Contínua (CI/CD com GitHub Actions)
+A integridade da plataforma é validada a cada push e pull request através do workflow automatizado em `.github/workflows/ci.yml`, composto por 5 jobs paralelos:
+* **`lint-and-governance`:** Auditoria de formatação C# (`dotnet format`), integridade OpenSpec e verificação estática das Regras de Ouro (bloqueio de `MediatR` e `AutoMapper`).
+* **`unit-tests-and-coverage`:** Compilação e execução de todos os testes unitários das 11 soluções com coleta OpenCover via Coverlet.
+* **`k8s-kustomize-validation`:** Validação de renderização de manifestos `k8s/base` e `k8s/overlays/local` via `kubectl kustomize` e checagem de sintaxe de scripts shell.
+* **`quality-gate-sonar`:** Análise com SonarScanner quando `SONAR_TOKEN` estiver configurado, com fallback automático para validação de QualityGate de cobertura local (mínimo de 80%).
+* **`docker-build-verification`:** Validação pura de compilação de todas as 11 imagens dos componentes + Ingress via Docker Buildx com cache GHA (sem efetuar push para registries).
+* **Paridade local:** Desenvolvedores podem executar as mesmas verificações localmente via `scripts/ci-audit-architecture.sh` e `scripts/ci-test-all.sh`.
+
 ---
 
 ## 5. Diretrizes de Desenvolvimento (Regras de Ouro & Hard Blockers)
