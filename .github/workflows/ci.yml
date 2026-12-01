@@ -95,6 +95,17 @@ jobs:
           done
           echo "[OK] All shell scripts verified successfully."
 
+      - name: Validate k6 E2E & Load Scripts
+        run: |
+          echo "[*] Validating k6 scenarios via grafana/k6 inspect..."
+          for k6file in tests/e2e-load/*.js; do
+            [ -f "$k6file" ] || continue
+            script_name=$(basename "$k6file")
+            echo "  -> Inspecting $script_name"
+            docker run --rm -v "${{ github.workspace }}/tests/e2e-load:/scripts:ro" grafana/k6:latest inspect "/scripts/${script_name}" > /dev/null
+          done
+          echo "[OK] All k6 scripts verified successfully."
+
   quality-gate-sonar:
     name: SonarQube & Coverage QualityGate
     runs-on: ubuntu-latest

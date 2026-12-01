@@ -134,6 +134,12 @@ A integridade da plataforma é validada a cada push e pull request através do w
 * **`docker-build-verification`:** Validação pura de compilação de todas as 11 imagens dos componentes + Ingress via Docker Buildx com cache GHA (sem efetuar push para registries).
 * **Paridade local:** Desenvolvedores podem executar as mesmas verificações localmente via `scripts/ci-audit-architecture.sh` e `scripts/ci-test-all.sh`.
 
+### 4.4. Testes End-to-End (E2E) e Carga com `k6`
+A validação comportamental ponta a ponta e a prova de exclusão mútua sob alta concorrência residem em `tests/e2e-load/` utilizando `k6` (executado portavelmente via container `grafana/k6` ou binário local):
+* **`scripts/test-e2e.sh`:** Executa a Saga completa (`e2e-saga.js`) passando por criação de evento, transição `SALES_OPEN`, polling de replicação CDC no ElasticSearch, cancelamento voluntário + re-hold, e checkout com propagação W3C `traceparent`.
+* **`scripts/test-load.sh contention`:** Executa o cenário *Thundering Herd* (`load-seat-contention.js`), onde dezenas de VUs disputam o mesmo `SeatId` simultaneamente, garantindo exatamente 1 `201 Created` e `N-1` `409 Conflict` (zero *overselling*).
+* **`scripts/test-load.sh search`:** Executa carga sustentada de leitura (`load-catalog-search.js`) com verificação de SLOs de latência p95 e taxa de erro. Veja detalhes em [tests/e2e-load/README.md](file:///home/thallesteodoro/development/ticket-reservation-pdi/tests/e2e-load/README.md).
+
 ---
 
 ## 5. Diretrizes de Desenvolvimento (Regras de Ouro & Hard Blockers)
