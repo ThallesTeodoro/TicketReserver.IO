@@ -1,0 +1,21 @@
+{
+  "name": "ticketreserver-docs",
+  "type": "module",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "dev": "astro dev",
+    "build": "astro build",
+    "preview": "astro preview",
+    "astro": "astro",
+    "likec4:validate": "likec4 validate architecture"
+  },
+  "dependencies": {
+    "@astrojs/react": "^4.2.0",
+    "@astrojs/starlight": "^0.34.0",
+    "astro": "^5.7.0",
+    "likec4": "^1.61.1",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  }
+}

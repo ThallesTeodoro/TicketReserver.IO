@@ -1,0 +1,25 @@
+---
+title: "ADR-003: Transactional Outbox vs Dual Write"
+description: Como o TicketReserver.IO garante atomicidade entre PostgreSQL e Apache Kafka sem transações distribuídas (2PC).
+---
+
+* **Status:** Aceito
+* **Evidência no Código:** [`components/TR.API.Reservation`](https://github.com/ThallesTeodoro/TicketReserver.IO/tree/master/components/TR.API.Reservation) | [`components/TR.HW.ReservationOutboxRelay`](https://github.com/ThallesTeodoro/TicketReserver.IO/tree/master/components/TR.HW.ReservationOutboxRelay)
+
+## Contexto
+
+Quando o `TR.API.Reservation` salva uma reserva no PostgreSQL e precisa publicar um evento no Kafka (`reservation.v1.checkout_req` ou `reservation.v1.hold_created.delayed`), fazer as duas operações separadas (*Dual Write*) cria uma janela de inconsistência: o banco pode commitar e o Kafka falhar (reserva "presa"), ou o Kafka receber a mensagem e o banco sofrer rollback (evento fantasma).
+
+## Decisão
+
+Adotar o **Transactional Outbox Pattern**: a API grava a entidade `Reservation` e o registro na tabela `outbox_messages` dentro da **mesma transação ACID** no `reservation_db`. O worker dedicado `TR.HW.ReservationOutboxRelay` lê as mensagens pendentes e publica no Kafka com `Acks = Acks.All` e `EnableIdempotence = true`.
+
+## Alternativas Consideradas
+
+* **Dual Write direto na API:** Simples, porém vulnerável a falhas parciais de rede/broker e sem garantia de entrega.
+* **Two-Phase Commit (2PC / XA):** Alto acoplamento, latência elevada e indisponibilidade caso um dos participantes caia; Kafka não participa de XA com PostgreSQL.
+
+## Consequências
+
+* **Positivas:** Garantia **At-Least-Once** de publicação alinhada ao commit no banco, com observabilidade direta do backlog via métrica `ticketreserver_outbox_pending_messages`.
+* **Negativas:** Exige que consumidores sejam **idempotentes** (implementado via Inbox Pattern nos workers consumidores).

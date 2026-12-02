@@ -1,0 +1,39 @@
+---
+title: System Overview
+description: Complete microservice topology, 4 logical PostgreSQL databases, 3 isolated Docker networks, and NGINX API Gateway.
+---
+
+import LikeC4View from '../../../../components/LikeC4View.astro';
+
+**TicketReserver.IO** consists of **11 .NET 10 components** (3 public APIs and 8 Heavy Workers) orchestrated over **Apache Kafka (KRaft)**, **PostgreSQL 16**, **Redis Stack**, and **ElasticSearch 8**, behind an **NGINX API Gateway**.
+
+## C1 Diagram — System Context
+
+<LikeC4View viewId="c1_context" height={420} />
+
+## C2 Diagram — Containers & Domains
+
+Click `TR.API.Events` to drill down into its internal Clean Architecture layers (C3), or click node links to open source directories on GitHub.
+
+<LikeC4View viewId="c2_containers" height={620} />
+
+## .NET 10 Component Catalog
+
+| Component | Type | Primary Responsibility | Source |
+| :--- | :--- | :--- | :--- |
+| `TR.API.Events` | API | Events, venues, seat sections, and L1 Redis cache | [`components/TR.API.Events`](https://github.com/ThallesTeodoro/TicketReserver.IO/tree/master/components/TR.API.Events) |
+| `TR.API.Reservation` | API | Distributed `/hold` lock (`SET NX EX 600`), `/checkout`, and cancellation | [`components/TR.API.Reservation`](https://github.com/ThallesTeodoro/TicketReserver.IO/tree/master/components/TR.API.Reservation) |
+| `TR.API.Search` | API | Full-text faceted search and Edge N-Gram autocomplete on ElasticSearch 8 | [`components/TR.API.Search`](https://github.com/ThallesTeodoro/TicketReserver.IO/tree/master/components/TR.API.Search) |
+| `TR.HW.ReservationOutboxRelay` | Worker | Polls `outbox_messages` in Postgres and publishes to Kafka | [`components/TR.HW.ReservationOutboxRelay`](https://github.com/ThallesTeodoro/TicketReserver.IO/tree/master/components/TR.HW.ReservationOutboxRelay) |
+| `TR.HW.ResTimeout` | Worker | Consumes `reservation.v1.hold_created.delayed` after 10 min and expires holds | [`components/TR.HW.ResTimeout`](https://github.com/ThallesTeodoro/TicketReserver.IO/tree/master/components/TR.HW.ResTimeout) |
+| `TR.HW.Payment` | Worker | Processes `reservation.v1.checkout_req` and emits `payment.v1.approved` | [`components/TR.HW.Payment`](https://github.com/ThallesTeodoro/TicketReserver.IO/tree/master/components/TR.HW.Payment) |
+| `TR.HW.Ticketing` | Worker | Atomically allocates seat and issues HMAC-SHA256 QR ticket | [`components/TR.HW.Ticketing`](https://github.com/ThallesTeodoro/TicketReserver.IO/tree/master/components/TR.HW.Ticketing) |
+| `TR.HW.Refund` | Worker | Consumes `ticketing.v1.failed`, voids/refunds payment, emits `payment.v1.refunded` | [`components/TR.HW.Refund`](https://github.com/ThallesTeodoro/TicketReserver.IO/tree/master/components/TR.HW.Refund) |
+| `TR.HW.ResCompensator` | Worker | Consumes `payment.v1.refunded` and marks reservation `CANCELLED` | [`components/TR.HW.ResCompensator`](https://github.com/ThallesTeodoro/TicketReserver.IO/tree/master/components/TR.HW.ResCompensator) |
+| `TR.HW.Notification` | Worker | Dispatches confirmation and refund e-mail/push notifications | [`components/TR.HW.Notification`](https://github.com/ThallesTeodoro/TicketReserver.IO/tree/master/components/TR.HW.Notification) |
+| `TR.HW.Repl` | Worker | Consumes Debezium CDC topics and updates `events_search_v1` | [`components/TR.HW.Repl`](https://github.com/ThallesTeodoro/TicketReserver.IO/tree/master/components/TR.HW.Repl) |
+
+## Network Isolation & Database-per-Service
+
+* **3 Segregated Docker Networks:** `ticketreserver-public-net` (NGINX Ingress DMZ), `ticketreserver-internal-net` (APIs, portless Workers, Postgres, Redis, Kafka, Debezium, ElasticSearch), and `ticketreserver-telemetry-net` (OTel Collector, Tempo, Loki, Prometheus, Grafana). See [`docker-compose.yml`](https://github.com/ThallesTeodoro/TicketReserver.IO/blob/master/docker-compose.yml).
+* **4 Logical PostgreSQL 16 Databases:** `catalog_events_db`, `reservation_db`, `payment_db`, and `ticketing_db`, initialized under [`docker/postgres/`](https://github.com/ThallesTeodoro/TicketReserver.IO/tree/master/docker/postgres) with `wal_level=logical` enabled for Debezium.

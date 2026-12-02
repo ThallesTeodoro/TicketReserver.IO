@@ -1,0 +1,39 @@
+---
+title: Full-Stack Observability (W3C)
+description: End-to-end correlation of traces, metrics, and logs across NGINX Ingress, HTTP APIs, Apache Kafka, Tempo, Loki, and Prometheus.
+---
+
+Debugging asynchronous failures across multiple event-driven services requires automatic correlation. In **TicketReserver.IO**, all APIs and background workers share [`shared/TR.Common.Diagnostics`](https://github.com/ThallesTeodoro/TicketReserver.IO/tree/master/shared/TR.Common.Diagnostics), exporting via OTLP gRPC (`:4317`) to the **OpenTelemetry Collector**.
+
+## Telemetry Pipeline
+
+```text
+[NGINX Ingress] --(W3C traceparent)--> [TR.API.* / TR.HW.*]
+                                               | (OTLP gRPC :4317)
+                                               v
+                                   [OpenTelemetry Collector]
+                                    /          |          \
+                                   v           v           v
+                           [Grafana Tempo] [Prometheus] [Grafana Loki]
+                            (Traces :3200) (Metrics)    (Logs :3100)
+                                    \          |          /
+                                     v         v         v
+                                      [Grafana (:3000)]
+```
+
+## The 3 Correlated Pillars
+
+1. **Distributed Tracing over Kafka (`W3C TraceContext`):**
+   * NGINX Ingress preserves and forwards `traceparent` and `tracestate` ([`docker/ingress/`](https://github.com/ThallesTeodoro/TicketReserver.IO/tree/master/docker/ingress)).
+   * `KafkaTraceContextPropagator` injects W3C headers into Kafka message records; consumer workers extract them and link `Kafka Consumer Process` spans directly to the originating API/Outbox span in **Grafana Tempo**.
+   * Dedicated `ActivitySource`s: `TicketReserver.Http` and `TicketReserver.Kafka`.
+2. **Domain & Resilience Metrics (`System.Diagnostics.Metrics`):**
+   * `ticketreserver_redis_lock_acquire_duration_seconds` (Histogram) — Redis `SET NX EX 600` acquisition latency.
+   * `ticketreserver_reservations_active_total` (UpDownCounter) — active holds in `AWAITING_PAYMENT`.
+   * `ticketreserver_saga_events_total` (Counter) — saga event volume by `event_type` and `status`.
+   * `ticketreserver_seat_collision_refunds_total` (Counter) — seat collisions triggering Auto-Refund.
+   * `ticketreserver_outbox_pending_messages` (ObservableGauge) — real-time PostgreSQL Outbox backlog.
+3. **Correlated Structured Logs (`Serilog` + `Grafana Loki`):**
+   * Logs enriched with `TraceId`, `SpanId`, `service.name`, and `service.version`, enabling one-click navigation between Tempo traces and Loki logs in Grafana.
+
+See collector configs and provisioned dashboards in [`docker/observability/`](https://github.com/ThallesTeodoro/TicketReserver.IO/tree/master/docker/observability).

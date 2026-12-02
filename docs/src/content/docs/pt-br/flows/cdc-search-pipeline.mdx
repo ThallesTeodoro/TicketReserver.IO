@@ -1,0 +1,28 @@
+---
+title: Pipeline CDC -> ElasticSearch
+description: Sincronização CQRS do catálogo de eventos para busca full-text e autocomplete usando PostgreSQL WAL, Debezium e TR.HW.Repl.
+---
+
+import LikeC4View from '../../../../components/LikeC4View.astro';
+
+## Separação de Escrita (OLTP) e Leitura (Busca)
+
+Consultas de catálogo com *fuzzy search*, filtros facetados e *autocomplete* (`GET /search?q=roc`) não devem competir com transações críticas do PostgreSQL. O **TicketReserver.IO** isola a escrita em `catalog_events_db` e replica alterações de forma assíncrona via **Change Data Capture (CDC)** para o **ElasticSearch 8**.
+
+## Diagrama Dinâmico Passo a Passo
+
+<LikeC4View viewId="pipeline_cdc_search" height={580} />
+
+## Como Funciona na Prática
+
+1. O `PostgreSQL 16` opera com `wal_level=logical`.
+2. O **Debezium Kafka Connect** (`pgoutput`) lê o *Write-Ahead Log* das tabelas `venues`, `events`, `seat_sections`, `ticket_tiers` e `seats` sem fazer polling SQL.
+3. O worker `TR.HW.Repl` consome os tópicos CDC no Kafka e projeta os documentos no índice `events_search_v1` (alias `events_search`), com analisadores em português (`pt_text_analyzer`) e Edge N-Grams (`autocomplete_analyzer`).
+4. O `TR.API.Search` atende consultas via NGINX Ingress (`/search` e `/search/autocomplete`).
+
+## Referências no Código
+
+* **Worker de Replicação:** [`components/TR.HW.Repl`](https://github.com/ThallesTeodoro/TicketReserver.IO/tree/master/components/TR.HW.Repl)
+* **API de Busca:** [`components/TR.API.Search`](https://github.com/ThallesTeodoro/TicketReserver.IO/tree/master/components/TR.API.Search)
+* **Conector Debezium:** [`docker/debezium/`](https://github.com/ThallesTeodoro/TicketReserver.IO/tree/master/docker/debezium)
+* **Configuração ElasticSearch:** [`docker/elasticsearch/`](https://github.com/ThallesTeodoro/TicketReserver.IO/tree/master/docker/elasticsearch)

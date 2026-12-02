@@ -1,0 +1,25 @@
+---
+title: "ADR-001: CQRS Lite without MediatR and AutoMapper"
+description: Why TicketReserver.IO bans MediatR and AutoMapper in favor of native CQRS Lite interfaces and explicit static mapping extensions.
+---
+
+* **Status:** Accepted (CI Hard Blocker)
+* **Code Evidence:** [`scripts/ci-audit-architecture.sh`](https://github.com/ThallesTeodoro/TicketReserver.IO/blob/master/scripts/ci-audit-architecture.sh) | [`PROJECT.md`](https://github.com/ThallesTeodoro/TicketReserver.IO/blob/master/PROJECT.md)
+
+## Context
+
+In .NET Vertical Slice projects, teams often adopt `MediatR` for in-process dispatching and `AutoMapper` for Entity-to-DTO projections. However, in high-concurrency services and System Design reviews, these libraries introduce unnecessary indirection, runtime reflection, and silent mapping bugs.
+
+## Decision
+
+Adopt **Native CQRS Lite** (`ICommand<TResponse>`, `ICommandHandler<TCommand, TResponse>`, `IQuery<TResponse>`, `IQueryHandler<TQuery, TResponse>`) registered directly in .NET 10 DI, paired with **explicit static extension methods** (`{Entity}MappingExtensions.cs`).
+
+## Alternatives Considered
+
+* **`MediatR` + `AutoMapper`:** Fast to scaffold, but obscures call-site navigation ("Go to Definition" stops at `ISender.Send`), adds per-request reflection/allocations, and surfaces mapping errors only at runtime.
+* **Endpoints calling Repositories directly:** Minimal boilerplate, but mixes HTTP validation, application orchestration, and persistence concerns.
+
+## Consequences
+
+* **Positive:** Zero third-party dependencies in the Application layer, clean OpenTelemetry stack traces, compile-time mapping safety, and explicit dependency graphs.
+* **Negative:** Explicit DI registration and manual mapping extensions (mitigated by small, cohesive Vertical Slices).

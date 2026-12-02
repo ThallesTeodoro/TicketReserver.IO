@@ -1,0 +1,31 @@
+---
+title: Clean Architecture & CQRS Lite
+description: Isolamento estrito em 4 camadas, Vertical Slices na Aplicação, CQRS Lite nativo (sem MediatR) e mapeamentos estáticos (sem AutoMapper).
+---
+
+import LikeC4View from '../../../../components/LikeC4View.astro';
+
+Cada um dos 11 componentes .NET 10 segue rigorosamente **Clean Architecture** combinada com **Vertical Slices** na camada de Aplicação, garantindo zero acoplamento do domínio a ORMs, mensageria ou frameworks HTTP.
+
+## Diagrama C3 — Camadas Internas (`TR.API.Events`)
+
+<LikeC4View viewId="c3_clean_arch" height={520} />
+
+## As 4 Camadas e Regras de Dependência
+
+1. **Domain (`TR.*.Domain`)**:
+   * Entidades ricas com invariantes validadas em construtores/fábricas (`Create`), propriedades com `private set` ou `init`, e coleções expostas como `IReadOnlyCollection<T>`.
+   * Zero referências a EF Core, Dapper ou Data Annotations (`[Table]`, `[Key]`).
+2. **Application (`TR.*.Application`)**:
+   * Organizada em *Vertical Slices* (`{Aggregate}/{UseCase}/`): `Command`/`Query`, `Handler`, `Validator` (FluentValidation) e `MappingExtensions`.
+   * **CQRS Lite Nativo:** interfaces enxutas próprias (`ICommand<TResponse>`, `ICommandHandler<TCommand, TResponse>`, `IQuery<TResponse>`, `IQueryHandler<TQuery, TResponse>`), registradas via DI determinística.
+   * **Proibição de `MediatR` e `AutoMapper`:** auditada automaticamente no CI pelo script [`scripts/ci-audit-architecture.sh`](https://github.com/ThallesTeodoro/TicketReserver.IO/blob/master/scripts/ci-audit-architecture.sh).
+3. **Infrastructure (`TR.*.Infrastructure`)**:
+   * Persistência híbrida: **EF Core (Npgsql)** com Fluent API e Unit of Work para comandos de escrita; **Dapper** estritamente parametrizado (`new { Id = id }`) para leituras rápidas.
+   * Adaptadores Kafka (`Acks = Acks.All`, `EnableIdempotence = true`, commit manual de offset, Inbox Pattern e roteamento `.DLQ`), Redis e Polly.
+4. **WebApi (`TR.*.WebApi`)**:
+   * Endpoints Minimal APIs via **Carter** (`CarterModule`) com `.WithOpenApi()`, middleware global de exceções e envelope obrigatório `JsonResponse<TData, TError>`.
+5. **UnitTests (`TR.*.UnitTests`)**:
+   * Testes com `xUnit`, `Moq`, `FluentAssertions` e `Bogus` no padrão visual `// Arrange`, `// Act`, `// Assert`, com meta de cobertura mínima de **80%** validada no QualityGate.
+
+> Para aprofundar no trade-off de evitar `MediatR` e `AutoMapper`, veja o [ADR-001: CQRS Lite sem MediatR](../../adrs/001-cqrs-lite-without-mediatr/).

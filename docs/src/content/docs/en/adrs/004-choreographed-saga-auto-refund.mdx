@@ -1,0 +1,25 @@
+---
+title: "ADR-004: Choreographed Saga & Auto-Refund"
+description: Why we chose a Choreographed Saga over Kafka events with automatic compensation (Auto-Refund) instead of a central orchestrator.
+---
+
+* **Status:** Accepted
+* **Code Evidence:** [`components/TR.HW.Payment`](https://github.com/ThallesTeodoro/TicketReserver.IO/tree/master/components/TR.HW.Payment) | [`components/TR.HW.Ticketing`](https://github.com/ThallesTeodoro/TicketReserver.IO/tree/master/components/TR.HW.Ticketing) | [`components/TR.HW.Refund`](https://github.com/ThallesTeodoro/TicketReserver.IO/tree/master/components/TR.HW.Refund) | [`components/TR.HW.ResCompensator`](https://github.com/ThallesTeodoro/TicketReserver.IO/tree/master/components/TR.HW.ResCompensator)
+
+## Context
+
+Checkout spans 4 independent domains (Reservation, Payment, Ticketing, Notification), each owning its own logical PostgreSQL database. If ticket issuance fails after payment is approved, side effects must be reliably compensated.
+
+## Decision
+
+Implement a **Choreographed Saga** driven by versioned Kafka events (`reservation.v1.checkout_req`, `payment.v1.approved`, `ticketing.v1.issued`, `ticketing.v1.failed`, `payment.v1.refunded`), with dedicated automatic compensation via `TR.HW.Refund` and `TR.HW.ResCompensator`.
+
+## Alternatives Considered
+
+* **Central Saga Orchestrator:** Centralizes state machine visibility in one coordinator, but introduces a single logical coupling point that must know every domain.
+* **Synchronous HTTP/gRPC chains:** Tight temporal coupling; payment gateway slowdowns would directly fail checkout requests.
+
+## Consequences
+
+* **Positive:** Loose domain coupling, independent per-topic/consumer-group scaling (e.g., KEDA), and automatic recovery on late seat collisions.
+* **Negative:** Flow state is distributed across workers — directly mitigated by **W3C TraceContext** in Grafana Tempo and the **Dynamic Views** in this portal.

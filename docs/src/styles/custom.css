@@ -1,0 +1,9 @@
+.likec4-embed-container {
+  margin: 1.5rem 0;
+  background: var(--sl-color-bg-nav);
+}
+
+/* Keep Starlight content readable while giving diagrams comfortable width */
+.sl-markdown-content .likec4-embed-container {
+  max-width: 100%;
+}

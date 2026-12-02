@@ -1,0 +1,31 @@
+---
+title: Saga de Auto-Refund (Compensação)
+description: Como o sistema reage automaticamente a uma colisão tardia de assento após pagamento aprovado, executando estorno e cancelamento sem intervenção manual.
+---
+
+import LikeC4View from '../../../../components/LikeC4View.astro';
+
+## Quando Isso Acontece?
+
+Em sistemas distribuídos com TTLs e redes assíncronas, existe um cenário raro de borda: o pagamento foi aprovado (`payment.v1.approved`), mas na hora de persistir o ingresso definitivo no `ticketing_db`, a constraint `UNIQUE` de alocação de assento acusa **colisão / indisponibilidade** (por exemplo, expiração de lock em janela limítrofe).
+
+Sem compensação automática, o cliente ficaria **cobrado sem ingresso**.
+
+## Coreografia de Compensação
+
+1. `TR.HW.Ticketing` detecta a falha de concorrência e publica `ticketing.v1.failed` no Kafka.
+2. `TR.HW.Refund` consome `ticketing.v1.failed`, chama a API de **Void/Refund** do Gateway de Pagamento, atualiza o ledger em `payment_db` para `REFUNDED` e publica `payment.v1.refunded`.
+3. Dois consumidores reagem em paralelo a `payment.v1.refunded`:
+   * `TR.HW.ResCompensator` marca a reserva como `CANCELLED` em `reservation_db`.
+   * `TR.HW.Notification` avisa o cliente sobre o estorno automático.
+
+## Diagrama Dinâmico Passo a Passo
+
+<LikeC4View viewId="saga_auto_refund" height={580} />
+
+## Referências no Código
+
+* **Emissão (Falha):** [`components/TR.HW.Ticketing`](https://github.com/ThallesTeodoro/TicketReserver.IO/tree/master/components/TR.HW.Ticketing)
+* **Estorno Automático:** [`components/TR.HW.Refund`](https://github.com/ThallesTeodoro/TicketReserver.IO/tree/master/components/TR.HW.Refund)
+* **Compensação de Reserva:** [`components/TR.HW.ResCompensator`](https://github.com/ThallesTeodoro/TicketReserver.IO/tree/master/components/TR.HW.ResCompensator)
+* **Decisão Arquitetural:** [ADR-004: Saga Coreografada & Auto-Refund](../../adrs/004-choreographed-saga-auto-refund/)

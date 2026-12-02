@@ -112,8 +112,9 @@ Ou com os containers rodando:
 
 ---
 
-## 📚 Documentação Técnica
+## 📚 Documentação Técnica & Portal Interativo
 
+- **Portal Interativo (Astro Starlight + LikeC4, PT-BR & EN):** [https://thallesteodoro.github.io/TicketReserver.IO/](https://thallesteodoro.github.io/TicketReserver.IO/) (código-fonte em [`docs/`](file:///home/thallesteodoro/development/ticket-reservation-pdi/docs))
 - [Decisões Arquiteturais e Sagas](file:///home/thallesteodoro/development/ticket-reservation-pdi/.agents/specification/architecture/arch-decisions.md)
 - [Especificação de Infraestrutura e Redes](file:///home/thallesteodoro/development/ticket-reservation-pdi/.agents/specification/infra/infra-spec.md)
 - [Definição de Pronto e Projeto](file:///home/thallesteodoro/development/ticket-reservation-pdi/PROJECT.md)

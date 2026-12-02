@@ -1,0 +1,26 @@
+---
+title: Expiração & Timeout (10 min)
+description: Reconciliação de reservas não pagas usando tópico Kafka com atraso (Delayed Topic) e liberação segura do lock no Redis.
+---
+
+import LikeC4View from '../../../../components/LikeC4View.astro';
+
+## Por Que Não Usar Cron Polling no Banco?
+
+Fazer `SELECT * FROM reservations WHERE status = 'AWAITING_PAYMENT' AND created_at < NOW() - INTERVAL '10 minutes'` a cada poucos segundos cria carga constante de leitura e contenção de índices no PostgreSQL conforme a tabela cresce.
+
+Em vez disso, quando o `/hold` é criado, o `TR.HW.ReservationOutboxRelay` publica `reservation.v1.hold_created.delayed` em um tópico Kafka configurado para entrega após **10 minutos**.
+
+## Diagrama Dinâmico Passo a Passo
+
+<LikeC4View viewId="saga_timeout_expiration" height={500} />
+
+## Comportamento Idempotente do `TR.HW.ResTimeout`
+
+* Se a reserva já mudou para `PROCESSING_PAYMENT`, `CONFIRMED` ou `CANCELLED`, o worker simplesmente ignora o evento e commita o offset.
+* Se ainda estiver em `AWAITING_PAYMENT`, o worker atualiza o status no `reservation_db` para `EXPIRED` e remove a chave `seat:{id}` no Redis (liberando o assento imediatamente caso ainda esteja travado por aquela reserva).
+
+## Referências no Código
+
+* **Worker de Timeout:** [`components/TR.HW.ResTimeout`](https://github.com/ThallesTeodoro/TicketReserver.IO/tree/master/components/TR.HW.ResTimeout)
+* **Provisionamento de Tópicos Kafka:** [`docker/kafka/`](https://github.com/ThallesTeodoro/TicketReserver.IO/tree/master/docker/kafka)

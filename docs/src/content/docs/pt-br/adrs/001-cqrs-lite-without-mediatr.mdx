@@ -1,0 +1,25 @@
+---
+title: "ADR-001: CQRS Lite sem MediatR e AutoMapper"
+description: Por que o TicketReserver.IO proíbe MediatR e AutoMapper em favor de interfaces nativas de CQRS Lite e extension methods estáticos.
+---
+
+* **Status:** Aceito (Hard Blocker no CI)
+* **Evidência no Código:** [`scripts/ci-audit-architecture.sh`](https://github.com/ThallesTeodoro/TicketReserver.IO/blob/master/scripts/ci-audit-architecture.sh) | [`PROJECT.md`](https://github.com/ThallesTeodoro/TicketReserver.IO/blob/master/PROJECT.md)
+
+## Contexto
+
+Em projetos .NET com Vertical Slices, é comum adotar `MediatR` para despacho em memória e `AutoMapper` para conversão entre Entidades e DTOs. Contudo, em serviços de alta concorrência e entrevistas técnicas de *System Design*, essas bibliotecas trazem indireção desnecessária, reflexão em runtime e erros silenciosos de mapeamento.
+
+## Decisão
+
+Adotar **CQRS Lite Nativo** (`ICommand<TResponse>`, `ICommandHandler<TCommand, TResponse>`, `IQuery<TResponse>`, `IQueryHandler<TQuery, TResponse>`) registrado diretamente no container de DI do .NET 10, combinado com **métodos de extensão estáticos explícitos** (`{Entity}MappingExtensions.cs`).
+
+## Alternativas Consideradas
+
+* **`MediatR` + `AutoMapper`:** Rápido para prototipar, mas esconde o grafo de dependências ("Go to Definition" cai em `ISender.Send`), adiciona alocação/reflexão por request e pode falhar apenas em runtime quando propriedades são renomeadas.
+* **Endpoints chamando Repositories diretamente:** Reduz boilerplate, mas mistura validação HTTP, regras de aplicação e persistência no mesmo arquivo.
+
+## Consequências
+
+* **Positivas:** Zero dependências externas na camada de Application, stack traces limpos no OpenTelemetry, erros de mapeamento detectados em tempo de compilação e transparência total do fluxo no código.
+* **Negativas:** Registro explícito de handlers na DI e escrita manual das extensões de mapeamento (mitigado por Vertical Slices pequenos e coesos).

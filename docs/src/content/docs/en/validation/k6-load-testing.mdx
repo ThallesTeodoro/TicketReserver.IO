@@ -1,0 +1,43 @@
+---
+title: E2E & Load Testing (k6)
+description: How to run the full E2E Saga and prove mutual exclusion under Thundering Herd contention using k6.
+---
+
+The suite in [`tests/e2e-load/`](https://github.com/ThallesTeodoro/TicketReserver.IO/tree/master/tests/e2e-load) uses `k6` (via local binary or `grafana/k6:latest` container) targeting the NGINX API Gateway.
+
+## 1. Full E2E Saga (`e2e-saga.js`)
+
+Validates the end-to-end flow: `GET /venues` -> `POST /events` -> `PATCH /status` (`SALES_OPEN`) -> CDC Polling (`GET /search`) -> Cancel + Re-Hold -> Hold + Checkout -> Status convergence.
+
+```bash
+./scripts/test-e2e.sh
+```
+
+## 2. Concurrency Test — Thundering Herd (`load-seat-contention.js`)
+
+Fires `N` concurrent Virtual Users contending for **the exact same `SeatId`** on `POST /reserva/hold`:
+
+```bash
+# Default: 50 concurrent VUs
+./scripts/test-load.sh contention
+
+# Custom: 100 concurrent VUs
+VUS=100 ./scripts/test-load.sh contention
+```
+
+**Guaranteed Assertions:**
+* Exactly **`1`** `201 Created` response
+* Exactly **`N - 1`** `409 Conflict` responses
+* **`0`** `5xx` errors (zero overselling)
+
+## 3. Catalog & Search Read Stress (`load-catalog-search.js`)
+
+```bash
+# Default: 20 VUs for 30s (SLOs: p95 < 500ms, error rate < 1%)
+./scripts/test-load.sh search
+
+# Custom: 40 VUs for 1 minute
+VUS=40 DURATION=1m ./scripts/test-load.sh search
+```
+
+> All `k6` requests automatically inject W3C `traceparent` and `X-Request-ID` headers so you can inspect end-to-end distributed traces in **Grafana Tempo** (`http://localhost:3000`).

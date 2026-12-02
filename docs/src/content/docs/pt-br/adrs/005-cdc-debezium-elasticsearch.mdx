@@ -1,0 +1,25 @@
+---
+title: "ADR-005: Debezium CDC para ElasticSearch"
+description: Por que o catálogo replica dados para o ElasticSearch 8 via Debezium (WAL) em vez de Dual Write ou polling SQL.
+---
+
+* **Status:** Aceito
+* **Evidência no Código:** [`docker/debezium/`](https://github.com/ThallesTeodoro/TicketReserver.IO/tree/master/docker/debezium) | [`components/TR.HW.Repl`](https://github.com/ThallesTeodoro/TicketReserver.IO/tree/master/components/TR.HW.Repl) | [`components/TR.API.Search`](https://github.com/ThallesTeodoro/TicketReserver.IO/tree/master/components/TR.API.Search)
+
+## Contexto
+
+A busca pública de eventos precisa de tolerância a erros de digitação, análise morfológica em português e *autocomplete* rápido (`GET /search/autocomplete?q=roc`), recursos nos quais o ElasticSearch 8 supera consultas `LIKE/ILIKE` em banco relacional. O desafio é manter o índice sincronizado com `catalog_events_db`.
+
+## Decisão
+
+Capturar alterações diretamente do **Write-Ahead Log (WAL)** do PostgreSQL (`wal_level=logical`) via **Debezium Kafka Connect** (`pgoutput`), publicando eventos CDC no Kafka para que o worker `TR.HW.Repl` atualize o ElasticSearch 8.
+
+## Alternativas Consideradas
+
+* **Dual Write na `TR.API.Events`:** Se o ElasticSearch estiver indisponível momentaneamente, o catálogo e a busca divergem silenciosamente.
+* **Job periódico de polling SQL:** Aumenta carga no banco de escrita e introduz latência alta ou complexidade de *soft deletes* e *watermarks*.
+
+## Consequências
+
+* **Positivas:** Zero impacto de leitura nas tabelas OLTP, captura garantida de *inserts/updates/deletes* (incluindo tombstones) e desacoplamento total entre `TR.API.Events` e `TR.API.Search`.
+* **Negativas:** Consistência eventual entre escrita no catálogo e visibilidade na busca (tratada explicitamente nos testes E2E com polling de convergência) e necessidade de operar o Kafka Connect.

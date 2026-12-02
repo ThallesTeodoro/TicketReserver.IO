@@ -1,0 +1,27 @@
+---
+title: Saga de Pagamento & Emissão
+description: Caminho feliz coreografado entre TR.API.Reservation, Transactional Outbox, TR.HW.Payment, TR.HW.Ticketing e TR.HW.Notification.
+---
+
+import LikeC4View from '../../../../components/LikeC4View.astro';
+
+## Visão Geral do Fluxo
+
+Após garantir o assento via `/hold`, o cliente envia `POST /reserva/checkout`. A partir desse ponto, todo o processamento financeiro e de emissão ocorre de forma **assíncrona e desacoplada** via **Saga Coreografada** no Apache Kafka — mantendo a API rápida e resiliente a picos do gateway de pagamento.
+
+## Diagrama Dinâmico Passo a Passo
+
+<LikeC4View viewId="saga_payment_ticketing" height={580} />
+
+## Garantias de Consistência
+
+* **Zero Dual-Write:** O `TR.API.Reservation` atualiza a reserva para `PROCESSING_PAYMENT` e insere `reservation.v1.checkout_req` na tabela `outbox_messages` na **mesma transação ACID** do PostgreSQL.
+* **Idempotência & Inbox Pattern:** Tanto o `TR.HW.Payment` quanto o `TR.HW.Ticketing` desabilitam `EnableAutoCommit` e usam controle de deduplicação (Inbox) antes de aplicar efeitos colaterais ou commitar o offset no Kafka.
+* **Ingresso Criptográfico:** O `TR.HW.Ticketing` assina o QR Code do ingresso com **HMAC-SHA256**.
+
+## Referências no Código
+
+* **Outbox Relay:** [`components/TR.HW.ReservationOutboxRelay`](https://github.com/ThallesTeodoro/TicketReserver.IO/tree/master/components/TR.HW.ReservationOutboxRelay)
+* **Worker de Pagamento:** [`components/TR.HW.Payment`](https://github.com/ThallesTeodoro/TicketReserver.IO/tree/master/components/TR.HW.Payment)
+* **Worker de Emissão:** [`components/TR.HW.Ticketing`](https://github.com/ThallesTeodoro/TicketReserver.IO/tree/master/components/TR.HW.Ticketing)
+* **Worker de Notificação:** [`components/TR.HW.Notification`](https://github.com/ThallesTeodoro/TicketReserver.IO/tree/master/components/TR.HW.Notification)

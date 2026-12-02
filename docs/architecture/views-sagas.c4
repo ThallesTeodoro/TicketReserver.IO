@@ -1,0 +1,72 @@
+views {
+  dynamic view saga_seat_hold {
+    title 'Flow 1: Seat Hold & Thundering Herd Concurrency'
+    description 'Atomic Redis SET NX EX 600 lock prevents overselling before any PostgreSQL write or delayed timeout scheduling'
+
+    customer -> tr.ingress '1. POST /reserva/hold (SeatId)'
+    tr.ingress -> tr.reservation.reservationApi '2. Forward with W3C traceparent'
+    tr.reservation.reservationApi -> tr.redis '3. Atomic SET seat:{id} NX EX 600 (1 wins -> 201, N-1 -> 409 Conflict)'
+    tr.reservation.reservationApi -> tr.reservation.reservationDb '4. Atomic TX: INSERT Reservation (AWAITING_PAYMENT) + outbox_messages'
+    tr.reservation.outboxRelay -> tr.reservation.reservationDb '5. Poll pending outbox_messages'
+    tr.reservation.outboxRelay -> tr.kafka '6. Publish reservation.v1.hold_created.delayed'
+  }
+
+  dynamic view saga_payment_ticketing {
+    title 'Flow 2: Payment & Ticket Issuance (Happy Path Saga)'
+    description 'Choreographed saga from /checkout through Transactional Outbox, Kafka, Payment, Ticketing, and Notification'
+
+    customer -> tr.ingress '1. POST /reserva/checkout'
+    tr.ingress -> tr.reservation.reservationApi '2. Forward checkout request'
+    tr.reservation.reservationApi -> tr.reservation.reservationDb '3. Atomic TX: PROCESSING_PAYMENT + outbox_messages'
+    tr.reservation.outboxRelay -> tr.kafka '4. Publish reservation.v1.checkout_req'
+    tr.kafka -> tr.payment.paymentWorker '5. Consume checkout_req'
+    tr.payment.paymentWorker -> paymentGateway '6. Charge customer'
+    tr.payment.paymentWorker -> tr.payment.paymentDb '7. Persist APPROVED transaction (Inbox dedup)'
+    tr.payment.paymentWorker -> tr.kafka '8. Publish payment.v1.approved'
+    tr.kafka -> tr.ticketing.ticketingWorker '9. Consume payment.v1.approved'
+    tr.ticketing.ticketingWorker -> tr.ticketing.ticketingDb '10. Allocate seat & issue HMAC-SHA256 QR ticket'
+    tr.ticketing.ticketingWorker -> tr.kafka '11. Publish ticketing.v1.issued'
+    tr.kafka -> tr.notification.notificationWorker '12. Send ticket confirmation'
+  }
+
+  dynamic view saga_auto_refund {
+    title 'Flow 3: Auto-Refund Compensation Saga (Seat Collision)'
+    description 'Automatic compensation when Ticketing detects a seat collision after payment approval'
+
+    tr.kafka -> tr.ticketing.ticketingWorker '1. Consume payment.v1.approved'
+    tr.ticketing.ticketingWorker -> tr.ticketing.ticketingDb '2. Attempt seat allocation -> UNIQUE constraint collision'
+    tr.ticketing.ticketingWorker -> tr.kafka '3. Publish ticketing.v1.failed'
+    tr.kafka -> tr.payment.refundWorker '4. Consume ticketing.v1.failed'
+    tr.payment.refundWorker -> paymentGateway '5. Execute Void / Refund API call'
+    tr.payment.refundWorker -> tr.payment.paymentDb '6. Mark transaction REFUNDED'
+    tr.payment.refundWorker -> tr.kafka '7. Publish payment.v1.refunded'
+    tr.kafka -> tr.reservation.compensatorWorker '8. Consume payment.v1.refunded'
+    tr.reservation.compensatorWorker -> tr.reservation.reservationDb '9. Update reservation status to CANCELLED'
+    tr.kafka -> tr.notification.notificationWorker '10. Notify customer about automatic refund'
+  }
+
+  dynamic view saga_timeout_expiration {
+    title 'Flow 4: 10-Minute Hold Timeout & Reconciliation'
+    description 'Delayed Kafka topic triggers TR.HW.ResTimeout after 10 minutes to expire unpaid holds and free seats'
+
+    tr.kafka -> tr.reservation.timeoutWorker '1. Deliver reservation.v1.hold_created.delayed after 10 min'
+    tr.reservation.timeoutWorker -> tr.reservation.reservationDb '2. Check status: if still AWAITING_PAYMENT -> mark EXPIRED'
+    tr.reservation.timeoutWorker -> tr.redis '3. Delete seat:{id} lock if still held by expired reservation'
+  }
+
+  dynamic view pipeline_cdc_search {
+    title 'Flow 5: Debezium CDC to ElasticSearch Search Pipeline'
+    description 'Zero-dual-write catalog synchronization via PostgreSQL WAL, Debezium, Kafka, and TR.HW.Repl'
+
+    organizer -> tr.ingress '1. POST /events or PATCH /status (SALES_OPEN)'
+    tr.ingress -> tr.catalog.eventsApi '2. Forward catalog mutation'
+    tr.catalog.eventsApi -> tr.catalog.eventsDb '3. Commit to catalog_events_db (wal_level=logical)'
+    tr.catalog.eventsDb -> tr.catalog.debezium '4. Stream WAL logical changes (pgoutput)'
+    tr.catalog.debezium -> tr.kafka '5. Publish CDC events to catalog.events.* topics'
+    tr.kafka -> tr.search.replWorker '6. Consume CDC event'
+    tr.search.replWorker -> tr.search.elastic '7. Upsert document into events_search_v1'
+    customer -> tr.ingress '8. GET /search?q=... & /search/autocomplete'
+    tr.ingress -> tr.search.searchApi '9. Rewrite & query ElasticSearch'
+    tr.search.searchApi -> tr.search.elastic '10. Return faceted search results'
+  }
+}

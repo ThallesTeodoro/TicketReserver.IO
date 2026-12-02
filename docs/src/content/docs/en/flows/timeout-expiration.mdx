@@ -1,0 +1,26 @@
+---
+title: 10-Minute Timeout Expiration
+description: Unpaid hold reconciliation using a delayed Kafka topic and safe Redis lock cleanup.
+---
+
+import LikeC4View from '../../../../components/LikeC4View.astro';
+
+## Why Avoid Database Cron Polling?
+
+Running `SELECT * FROM reservations WHERE status = 'AWAITING_PAYMENT' AND created_at < NOW() - INTERVAL '10 minutes'` every few seconds creates continuous read load and index contention as the table grows.
+
+Instead, when `/hold` succeeds, `TR.HW.ReservationOutboxRelay` publishes `reservation.v1.hold_created.delayed` to a delayed Kafka topic delivered after **10 minutes**.
+
+## Step-by-Step Dynamic Diagram
+
+<LikeC4View viewId="saga_timeout_expiration" height={500} />
+
+## Idempotent Behavior in `TR.HW.ResTimeout`
+
+* If the reservation has already transitioned to `PROCESSING_PAYMENT`, `CONFIRMED`, or `CANCELLED`, the worker ignores the event and commits the offset.
+* If it is still `AWAITING_PAYMENT`, the worker marks the reservation `EXPIRED` in `reservation_db` and removes `seat:{id}` from Redis so the seat becomes available immediately.
+
+## Code References
+
+* **Timeout Worker:** [`components/TR.HW.ResTimeout`](https://github.com/ThallesTeodoro/TicketReserver.IO/tree/master/components/TR.HW.ResTimeout)
+* **Kafka Topic Provisioning:** [`docker/kafka/`](https://github.com/ThallesTeodoro/TicketReserver.IO/tree/master/docker/kafka)

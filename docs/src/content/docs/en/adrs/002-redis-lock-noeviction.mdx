@@ -1,0 +1,25 @@
+---
+title: "ADR-002: Redis Distributed Lock with noeviction"
+description: Why Seat Hold uses atomic SET NX EX 600 in Redis with maxmemory-policy noeviction instead of pessimistic PostgreSQL row locks.
+---
+
+* **Status:** Accepted
+* **Code Evidence:** [`docker/redis/`](https://github.com/ThallesTeodoro/TicketReserver.IO/tree/master/docker/redis) | [`components/TR.API.Reservation`](https://github.com/ThallesTeodoro/TicketReserver.IO/tree/master/components/TR.API.Reservation) | [`tests/e2e-load/load-seat-contention.js`](https://github.com/ThallesTeodoro/TicketReserver.IO/blob/master/tests/e2e-load/load-seat-contention.js)
+
+## Context
+
+During ticket sales spikes (Thundering Herd), dozens of users attempt to hold the exact same seat simultaneously. Pessimistic database locking (`SELECT ... FOR UPDATE`) in PostgreSQL quickly saturates connection pools and degrades unrelated transactions.
+
+## Decision
+
+Acquire an atomic in-memory lock in Redis via `SET seat:{id} {reservationId} NX EX 600` before any PostgreSQL write, configuring Redis with **`maxmemory-policy noeviction`** and **AOF persistence (`appendonly yes`)**.
+
+## Alternatives Considered
+
+* **PostgreSQL `SELECT ... FOR UPDATE`:** Strong ACID guarantees, but poor scalability under extreme single-row contention.
+* **Redis with `allkeys-lru` / `volatile-lru`:** Dangerous for distributed locks: if memory fills up, Redis could evict an active `seat:{id}` key before its 10-minute TTL expires, allowing **double booking (overselling)**.
+
+## Consequences
+
+* **Positive:** Contention resolves in-memory in sub-milliseconds (`1` `201 Created`, `N-1` `409 Conflict`), shielding PostgreSQL. With `noeviction`, active locks are never silently dropped.
+* **Negative:** Reaching `maxmemory` causes explicit write failures instead of silent eviction, requiring memory monitoring and capacity sizing.

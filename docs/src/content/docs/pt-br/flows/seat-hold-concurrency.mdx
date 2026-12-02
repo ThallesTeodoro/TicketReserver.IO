@@ -1,0 +1,31 @@
+---
+title: Seat Hold & Concorrência
+description: Como o lock atômico no Redis (SET NX EX 600 + noeviction) protege o PostgreSQL contra Thundering Herd e elimina overselling.
+---
+
+import LikeC4View from '../../../../components/LikeC4View.astro';
+
+## O Problema (*Thundering Herd*)
+
+Na abertura de vendas de um show concorrido, dezenas ou centenas de requisições `POST /reserva/hold` disputam o **mesmo `SeatId`** no mesmo instante. Jogar essa contenção direto no PostgreSQL gera *deadlocks*, esgotamento do pool de conexões e latência em cascata.
+
+## Solução: Lock Atômico em Memória Antes do Banco
+
+1. O `TR.API.Reservation` executa `SET seat:{seatId} {reservationId} NX EX 600` no **Redis Stack**.
+2. Como `SET NX` é atômico e single-threaded no Redis:
+   * **Apenas 1 requisição** adquire o lock e prossegue para gravar `Reservation (AWAITING_PAYMENT)` + `outbox_messages` no `reservation_db`, retornando `201 Created`.
+   * **Todas as outras `N-1` requisições** falham na aquisição do lock em menos de poucos milissegundos e recebem `409 Conflict` sem tocar no PostgreSQL.
+3. O `TR.HW.ReservationOutboxRelay` lê `outbox_messages` e publica `reservation.v1.hold_created.delayed` para garantir a expiração em 10 minutos caso o usuário não pague.
+
+## Diagrama Dinâmico Passo a Passo
+
+Use os controles de navegação do diagrama abaixo para avançar passo a passo pelo fluxo.
+
+<LikeC4View viewId="saga_seat_hold" height={560} />
+
+## Evidências & Referências no Código
+
+* **API de Reserva:** [`components/TR.API.Reservation`](https://github.com/ThallesTeodoro/TicketReserver.IO/tree/master/components/TR.API.Reservation)
+* **Configuração Redis (`noeviction` + AOF):** [`docker/redis/`](https://github.com/ThallesTeodoro/TicketReserver.IO/tree/master/docker/redis)
+* **Teste de Carga *Thundering Herd* (`k6`):** [`tests/e2e-load/load-seat-contention.js`](https://github.com/ThallesTeodoro/TicketReserver.IO/blob/master/tests/e2e-load/load-seat-contention.js)
+* **Decisão Arquitetural:** [ADR-002: Redis Lock & `noeviction`](../../adrs/002-redis-lock-noeviction/)

@@ -1,0 +1,25 @@
+---
+title: "ADR-002: Redis Distributed Lock com noeviction"
+description: Por que o Seat Hold usa SET NX EX 600 no Redis com política maxmemory-policy noeviction em vez de locks pessimistas no PostgreSQL.
+---
+
+* **Status:** Aceito
+* **Evidência no Código:** [`docker/redis/`](https://github.com/ThallesTeodoro/TicketReserver.IO/tree/master/docker/redis) | [`components/TR.API.Reservation`](https://github.com/ThallesTeodoro/TicketReserver.IO/tree/master/components/TR.API.Reservation) | [`tests/e2e-load/load-seat-contention.js`](https://github.com/ThallesTeodoro/TicketReserver.IO/blob/master/tests/e2e-load/load-seat-contention.js)
+
+## Contexto
+
+Durante a abertura de vendas (*Thundering Herd*), dezenas de usuários tentam reservar o mesmo assento simultaneamente. Um lock pessimista (`SELECT ... FOR UPDATE`) no PostgreSQL satura conexões rapidamente e degrada todas as outras transações do banco.
+
+## Decisão
+
+Executar lock atômico em memória no Redis via `SET seat:{id} {reservationId} NX EX 600` antes de qualquer gravação no PostgreSQL, configurando o Redis com **`maxmemory-policy noeviction`** e persistência **AOF (`appendonly yes`)**.
+
+## Alternativas Consideradas
+
+* **`SELECT ... FOR UPDATE` no PostgreSQL:** Forte consistência ACID, mas péssima escalabilidade sob contenção extrema na mesma linha.
+* **Redis com `allkeys-lru` / `volatile-lru`:** Perigoso para locks distribuídos: se a memória encher, o Redis poderia despejar uma chave de `seat:{id}` ativa antes dos 10 minutos, abrindo brecha para **double booking (overselling)**.
+
+## Consequências
+
+* **Positivas:** Contenções são resolvidas em memória em sub-milissegundos (`1` `201 Created`, `N-1` `409 Conflict`), protegendo o PostgreSQL. Com `noeviction`, nenhuma chave de lock é descartada silenciosamente.
+* **Negativas:** Se o Redis atingir `maxmemory`, novas escritas falham com erro explícito em vez de evictar chaves — exigindo monitoramento de memória e dimensionamento adequado.

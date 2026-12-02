@@ -1,0 +1,48 @@
+views {
+  view c1_context {
+    title 'C1: System Context — TicketReserver.IO'
+    description 'High-level view of actors, TicketReserver.IO platform, and external Payment Gateway'
+    include
+      customer,
+      organizer,
+      tr,
+      paymentGateway
+  }
+
+  view c2_containers {
+    title 'C2: Container & Domain Topology — TicketReserver.IO'
+    description 'All 11 .NET 10 services, NGINX Ingress, PostgreSQL (4 logical DBs), Redis, Kafka, Debezium, ElasticSearch, and OTel stack'
+    include
+      customer,
+      organizer,
+      paymentGateway,
+      tr.ingress,
+      tr.catalog,
+      tr.catalog.*,
+      tr.search,
+      tr.search.*,
+      tr.reservation,
+      tr.reservation.*,
+      tr.payment,
+      tr.payment.*,
+      tr.ticketing,
+      tr.ticketing.*,
+      tr.notification,
+      tr.notification.*,
+      tr.redis,
+      tr.kafka,
+      tr.observability,
+      tr.observability.*,
+      tr.commonDiag
+  }
+
+  view c3_clean_arch of tr.catalog.eventsApi {
+    title 'C3: Clean Architecture & Vertical Slices (TR.API.Events)'
+    description 'Strict inward dependency rule shared by all TicketReserver.IO APIs and Workers: WebApi -> Application -> Domain <- Infrastructure'
+    include
+      *,
+      tr.ingress,
+      tr.catalog.eventsDb,
+      tr.redis
+  }
+}

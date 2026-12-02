@@ -1,0 +1,28 @@
+---
+title: Kubernetes, Kustomize & KEDA
+description: Manifestos declarativos em k8s/, autoscaling de APIs com HPA v2 e escalabilidade orientada a lag do Kafka via KEDA.
+---
+
+Para simular ambiente de produção com escalabilidade horizontal e autoscaling orientado a eventos, o repositório disponibiliza manifestos **Kustomize** em [`k8s/`](https://github.com/ThallesTeodoro/TicketReserver.IO/tree/master/k8s).
+
+## Estrutura dos Manifestos
+
+* **[`k8s/base/`](https://github.com/ThallesTeodoro/TicketReserver.IO/tree/master/k8s/base):** Deployments, ClusterIP Services, Ingress, **HPA v2** (para APIs HTTP), **KEDA `ScaledObject`** (escalando workers conforme o *consumer lag* do Apache Kafka) e serviços `ExternalName` conectando ao cluster local de dados (`host.docker.internal`).
+* **[`k8s/overlays/local/`](https://github.com/ThallesTeodoro/TicketReserver.IO/tree/master/k8s/overlays/local):** Overlay para clusters locais (Kind, Minikube, K3d ou Docker Desktop) no namespace `ticketreserver`.
+
+## Subir e Derrubar no Cluster Local
+
+```bash
+# Build das imagens locais e deploy via Kustomize
+./scripts/k8s-local-up.sh
+
+# Teardown completo do namespace
+./scripts/k8s-local-down.sh
+```
+
+## Validação Estática (Igual ao CI)
+
+```bash
+kubectl kustomize k8s/base > /dev/null
+kubectl kustomize k8s/overlays/local > /dev/null
+```

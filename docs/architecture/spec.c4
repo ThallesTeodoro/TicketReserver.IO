@@ -1,0 +1,131 @@
+specification {
+  element actor {
+    style {
+      shape person
+      color amber
+    }
+  }
+
+  element system {
+    style {
+      shape rectangle
+      color primary
+    }
+  }
+
+  element domain {
+    style {
+      shape rectangle
+      color slate
+      opacity 12%
+    }
+  }
+
+  element gateway {
+    style {
+      shape browser
+      color indigo
+    }
+  }
+
+  element api {
+    style {
+      shape component
+      color blue
+    }
+  }
+
+  element worker {
+    style {
+      shape component
+      color sky
+    }
+  }
+
+  element shared {
+    style {
+      shape component
+      color secondary
+    }
+  }
+
+  element database {
+    style {
+      shape cylinder
+      color green
+    }
+  }
+
+  element cache {
+    style {
+      shape storage
+      color red
+    }
+  }
+
+  element broker {
+    style {
+      shape queue
+      color amber
+    }
+  }
+
+  element search {
+    style {
+      shape storage
+      color indigo
+    }
+  }
+
+  element telemetry {
+    style {
+      shape rectangle
+      color muted
+    }
+  }
+
+  element external {
+    style {
+      shape rectangle
+      color muted
+    }
+  }
+
+  element layer {
+    style {
+      shape component
+      color blue
+    }
+  }
+
+  tag dotnet10
+  tag public_net
+  tag internal_net
+  tag telemetry_net
+  tag saga
+  tag cdc
+  tag resilience
+  tag async
+  tag compensation
+  tag otlp
+
+  relationship async {
+    line dashed
+    color amber
+  }
+
+  relationship compensation {
+    line dashed
+    color red
+  }
+
+  relationship cdc {
+    line dotted
+    color indigo
+  }
+
+  relationship otlp {
+    line dotted
+    color muted
+  }
+}

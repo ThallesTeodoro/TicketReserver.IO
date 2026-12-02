@@ -1,0 +1,78 @@
+---
+title: TicketReserver.IO
+description: Plataforma de alta concorrência para venda e reserva de ingressos — Clean Architecture, CQRS Lite, Redis Seat Hold, Transactional Outbox, Sagas Coreografadas e OpenTelemetry em .NET 10.
+template: splash
+hero:
+  tagline: Engenharia distribuída de alta concorrência na prática — zero overselling, Sagas coreografadas no Kafka e rastreabilidade ponta a ponta em .NET 10.
+  actions:
+    - text: Explorar Arquitetura
+      link: ./architecture/overview/
+      icon: right-arrow
+      variant: primary
+    - text: Testar Concorrência (k6)
+      link: ./validation/k6-load-testing/
+      icon: rocket
+      variant: secondary
+    - text: Ver Código no GitHub
+      link: https://github.com/ThallesTeodoro/TicketReserver.IO
+      icon: external
+---
+
+import { Card, CardGrid } from '@astrojs/starlight/components';
+import LikeC4View from '../../../components/LikeC4View.astro';
+
+## Pitch em 2 Minutos
+
+O **TicketReserver.IO** resolve um dos problemas mais clássicos de *System Design*: **como vender ingressos com assentos disputados por dezenas de usuários no mesmo milissegundo sem gerar *overselling* e sem travar o banco de dados**.
+
+Em vez de locks pessimistas no PostgreSQL ou chamadas síncronas em cadeia, a plataforma combina:
+1. **Seat Hold atômico em memória** (`Redis SET NX EX 600` com `maxmemory-policy noeviction`), rejeitando contenções em milissegundos (`1` HTTP `201 Created`, `N-1` HTTP `409 Conflict`).
+2. **Transactional Outbox + Apache Kafka (KRaft)**, garantindo consistência entre estado relacional e mensageria sem *dual-write*.
+3. **Sagas Coreografadas com Auto-Refund**, onde qualquer colisão tardia na emissão (`ticketing.v1.failed`) aciona estorno automático no gateway (`TR.HW.Refund`) e compensação da reserva (`TR.HW.ResCompensator`).
+4. **CQRS & Busca via CDC**, replicando alterações do `catalog_events_db` pelo WAL do PostgreSQL via **Debezium** para o **ElasticSearch 8**.
+
+---
+
+## Números & Garantias da Plataforma
+
+<CardGrid>
+  <Card title="11 Microsserviços & Workers (.NET 10)" icon="puzzle">
+    3 APIs públicas (Carter + Minimal APIs) e 8 Heavy Workers isolados com Clean Architecture, Vertical Slices e CQRS Lite nativo (zero MediatR/AutoMapper).
+  </Card>
+  <Card title="Zero Overselling Provado em Carga" icon="approve-check">
+    Suíte `k6` (*Thundering Herd*) dispara dezenas de VUs simultâneos no mesmo `SeatId` validando exatamente `1` `201 Created` e `N-1` `409 Conflict`.
+  </Card>
+  <Card title="4 Bancos Lógicos + 3 Redes Isoladas" icon="setting">
+    PostgreSQL 16 (Database-per-Service), Redis Stack (`noeviction`), Kafka KRaft com tópicos Delayed & `.DLQ`, e NGINX Ingress como único ponto de entrada.
+  </Card>
+  <Card title="W3C TraceContext over Kafka" icon="magnifier">
+    Propagação nativa de `traceparent` entre NGINX, APIs HTTP, Outbox e Workers Kafka, correlacionando Grafana Tempo, Loki e Prometheus.
+  </Card>
+</CardGrid>
+
+---
+
+## Mapa Interativo da Arquitetura (C2)
+
+Use o mouse para dar **zoom**, **arrastar** ou **clicar em qualquer componente** para abrir o diretório correspondente no GitHub.
+
+<LikeC4View viewId="c2_containers" height={600} />
+
+---
+
+## Por Onde Começar
+
+<CardGrid>
+  <Card title="Arquitetura & Padrões" icon="document">
+    Entenda a [Visão Geral do Sistema](./architecture/overview/), [Clean Architecture + CQRS Lite](./architecture/clean-arch-cqrs/) e [Observabilidade W3C](./architecture/observability/).
+  </Card>
+  <Card title="Fluxos & Sagas Interativas" icon="random">
+    Navegue passo a passo pelo [Seat Hold](./flows/seat-hold-concurrency/), [Saga de Pagamento](./flows/payment-ticketing-saga/) e [Auto-Refund](./flows/auto-refund-saga/).
+  </Card>
+  <Card title="ADRs de System Design" icon="open-book">
+    Veja os trade-offs reais em [CQRS Lite](./adrs/001-cqrs-lite-without-mediatr/), [Redis noeviction](./adrs/002-redis-lock-noeviction/) e [Outbox Pattern](./adrs/003-outbox-vs-dual-write/).
+  </Card>
+  <Card title="Validação Prática" icon="laptop">
+    Suba tudo com [Docker Compose](./validation/local-setup/), rode os [testes k6](./validation/k6-load-testing/) ou escale no [Kubernetes + KEDA](./validation/kubernetes-keda/).
+  </Card>
+</CardGrid>

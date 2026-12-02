@@ -1,0 +1,44 @@
+---
+title: Execução Local (Docker Compose)
+description: Como subir toda a plataforma, validar o NGINX Ingress, inspecionar tópicos Kafka no AKHQ e acompanhar traces no Grafana Tempo.
+---
+
+O [`docker-compose.yml`](https://github.com/ThallesTeodoro/TicketReserver.IO/blob/master/docker-compose.yml) da raiz agrega todos os serviços de forma modular via `include:` — mantendo cada componente com seu próprio Compose fragmentado.
+
+## 1. Subir toda a stack
+
+```bash
+docker compose up -d
+```
+
+## 2. Validar Gateway e Observabilidade
+
+```bash
+# Validação do NGINX API Gateway
+./docker/ingress/verify-ingress.sh --dry-run
+./docker/ingress/verify-ingress.sh
+
+# Validação do OTel Collector, Prometheus, Tempo, Loki e Grafana
+./docker/observability/verify-observability.sh --dry-run
+./docker/observability/verify-observability.sh
+```
+
+## 3. Portas e Interfaces Úteis
+
+| Serviço | URL Local | Uso Principal |
+| :--- | :--- | :--- |
+| **API Gateway (NGINX)** | `http://localhost` | Ponto único de entrada (`/events`, `/reserva/*`, `/search`) |
+| **Grafana** | `http://localhost:3000` | Dashboards APM & Saga (`admin` / `admin`) |
+| **AKHQ (Kafka UI)** | `http://localhost:8085` | Inspeção de tópicos, partições e `.DLQ` |
+| **Redis Stack UI** | `http://localhost:8001` | Visualização de chaves `seat:{id}` e TTLs |
+| **Kibana** | `http://localhost:5601` | Exploração do índice `events_search_v1` |
+| **Prometheus** | `http://localhost:9090` | Métricas time-series |
+
+## 4. Auditoria Local de Arquitetura e Testes Unitários
+
+Para reproduzir localmente as mesmas checagens do CI ([`.github/workflows/ci.yml`](https://github.com/ThallesTeodoro/TicketReserver.IO/blob/master/.github/workflows/ci.yml)):
+
+```bash
+./scripts/ci-audit-architecture.sh
+./scripts/ci-test-all.sh ./TestResults
+```

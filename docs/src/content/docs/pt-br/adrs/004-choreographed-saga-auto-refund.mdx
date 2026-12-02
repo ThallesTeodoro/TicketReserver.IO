@@ -1,0 +1,25 @@
+---
+title: "ADR-004: Saga Coreografada & Auto-Refund"
+description: Por que escolhemos Saga Coreografada sobre eventos Kafka com compensação automática (Auto-Refund) em vez de um orquestrador central.
+---
+
+* **Status:** Aceito
+* **Evidência no Código:** [`components/TR.HW.Payment`](https://github.com/ThallesTeodoro/TicketReserver.IO/tree/master/components/TR.HW.Payment) | [`components/TR.HW.Ticketing`](https://github.com/ThallesTeodoro/TicketReserver.IO/tree/master/components/TR.HW.Ticketing) | [`components/TR.HW.Refund`](https://github.com/ThallesTeodoro/TicketReserver.IO/tree/master/components/TR.HW.Refund) | [`components/TR.HW.ResCompensator`](https://github.com/ThallesTeodoro/TicketReserver.IO/tree/master/components/TR.HW.ResCompensator)
+
+## Contexto
+
+O checkout atravessa 4 domínios independentes (Reserva, Pagamento, Emissão de Ingresso e Notificação), cada um com seu próprio banco lógico no PostgreSQL. Se a emissão falhar após o pagamento aprovado, o sistema precisa desfazer os efeitos colaterais de forma confiável.
+
+## Decisão
+
+Implementar uma **Saga Coreografada** orientada a eventos versionados no Kafka (`reservation.v1.checkout_req`, `payment.v1.approved`, `ticketing.v1.issued`, `ticketing.v1.failed`, `payment.v1.refunded`), com compensação automática dedicada via `TR.HW.Refund` e `TR.HW.ResCompensator`.
+
+## Alternativas Consideradas
+
+* **Orquestrador Central (Saga Orchestration):** Centraliza o estado da máquina de estados em um serviço coordenador, mas introduz um ponto único de acoplamento lógico que precisa conhecer todos os domínios.
+* **Chamadas HTTP/gRPC síncronas entre serviços:** Acoplamento temporal rígido; indisponibilidade no gateway de pagamento derrubaria o checkout.
+
+## Consequências
+
+* **Positivas:** Baixo acoplamento entre domínios, escalabilidade independente por tópico/consumer group (ex: KEDA) e recuperação automática em falhas tardias de emissão.
+* **Negativas:** O fluxo fica distribuído entre múltiplos workers — mitigado diretamente pela **observabilidade W3C TraceContext** no Grafana Tempo e pelas **Dynamic Views** deste portal.

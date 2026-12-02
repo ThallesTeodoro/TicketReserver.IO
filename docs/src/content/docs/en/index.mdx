@@ -1,0 +1,78 @@
+---
+title: TicketReserver.IO
+description: High-concurrency event-driven ticket reservation platform — Clean Architecture, CQRS Lite, Redis Seat Hold, Transactional Outbox, Choreographed Sagas, and OpenTelemetry in .NET 10.
+template: splash
+hero:
+  tagline: High-concurrency distributed engineering in practice — zero overselling, choreographed Kafka Sagas, and end-to-end W3C tracing in .NET 10.
+  actions:
+    - text: Explore Architecture
+      link: ./architecture/overview/
+      icon: right-arrow
+      variant: primary
+    - text: Run Concurrency Tests (k6)
+      link: ./validation/k6-load-testing/
+      icon: rocket
+      variant: secondary
+    - text: View Source on GitHub
+      link: https://github.com/ThallesTeodoro/TicketReserver.IO
+      icon: external
+---
+
+import { Card, CardGrid } from '@astrojs/starlight/components';
+import LikeC4View from '../../../components/LikeC4View.astro';
+
+## 2-Minute Pitch
+
+**TicketReserver.IO** tackles a classic System Design challenge: **how to sell high-demand event tickets when dozens of concurrent users compete for the exact same seat in the same millisecond — with zero overselling and without saturating the relational database**.
+
+Instead of pessimistic database locks or brittle synchronous call chains, the platform combines:
+1. **In-memory atomic Seat Hold** (`Redis SET NX EX 600` with `maxmemory-policy noeviction`), resolving contention in sub-milliseconds (`1` HTTP `201 Created`, `N-1` HTTP `409 Conflict`).
+2. **Transactional Outbox + Apache Kafka (KRaft)**, guaranteeing atomic consistency between PostgreSQL state and event publishing without dual-writes.
+3. **Choreographed Sagas with Auto-Refund**, where any late seat-allocation collision (`ticketing.v1.failed`) automatically triggers gateway void/refund (`TR.HW.Refund`) and reservation compensation (`TR.HW.ResCompensator`).
+4. **CQRS & CDC Search Pipeline**, streaming PostgreSQL WAL changes via **Debezium** into **ElasticSearch 8**.
+
+---
+
+## Platform Highlights
+
+<CardGrid>
+  <Card title="11 .NET 10 Services & Workers" icon="puzzle">
+    3 public APIs (Carter + Minimal APIs) and 8 isolated Heavy Workers built with Clean Architecture, Vertical Slices, and native CQRS Lite (zero MediatR/AutoMapper).
+  </Card>
+  <Card title="Zero Overselling Proven Under Load" icon="approve-check">
+    `k6` Thundering Herd suite fires concurrent VUs against the same `SeatId`, asserting exactly `1` `201 Created` and `N-1` `409 Conflict` with zero 5xx errors.
+  </Card>
+  <Card title="4 Logical DBs + 3 Isolated Networks" icon="setting">
+    PostgreSQL 16 (Database-per-Service), Redis Stack (`noeviction`), Kafka KRaft with Delayed & `.DLQ` topics, and NGINX Ingress as the single entry point.
+  </Card>
+  <Card title="W3C TraceContext over Kafka" icon="magnifier">
+    Native `traceparent` propagation across NGINX, HTTP APIs, Outbox, and Kafka Workers, correlating Grafana Tempo, Loki, and Prometheus.
+  </Card>
+</CardGrid>
+
+---
+
+## Interactive Architecture Map (C2)
+
+Use your mouse to **zoom**, **pan**, or **click any component** to jump directly to its source folder on GitHub.
+
+<LikeC4View viewId="c2_containers" height={600} />
+
+---
+
+## Where to Start
+
+<CardGrid>
+  <Card title="Architecture & Patterns" icon="document">
+    Explore the [System Overview](./architecture/overview/), [Clean Architecture + CQRS Lite](./architecture/clean-arch-cqrs/), and [W3C Observability](./architecture/observability/).
+  </Card>
+  <Card title="Interactive Flows & Sagas" icon="random">
+    Step through [Seat Hold](./flows/seat-hold-concurrency/), [Payment & Ticketing](./flows/payment-ticketing-saga/), and [Auto-Refund Compensation](./flows/auto-refund-saga/).
+  </Card>
+  <Card title="System Design ADRs" icon="open-book">
+    Review real trade-offs in [CQRS Lite](./adrs/001-cqrs-lite-without-mediatr/), [Redis noeviction](./adrs/002-redis-lock-noeviction/), and [Outbox Pattern](./adrs/003-outbox-vs-dual-write/).
+  </Card>
+  <Card title="Practical Validation" icon="laptop">
+    Run everything via [Docker Compose](./validation/local-setup/), execute [k6 load tests](./validation/k6-load-testing/), or deploy on [Kubernetes + KEDA](./validation/kubernetes-keda/).
+  </Card>
+</CardGrid>

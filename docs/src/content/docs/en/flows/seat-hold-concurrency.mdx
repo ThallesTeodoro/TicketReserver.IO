@@ -1,0 +1,31 @@
+---
+title: Seat Hold & Concurrency
+description: How atomic Redis locks (SET NX EX 600 + noeviction) protect PostgreSQL from Thundering Herd contention and eliminate overselling.
+---
+
+import LikeC4View from '../../../../components/LikeC4View.astro';
+
+## The Problem (Thundering Herd)
+
+When high-demand concert tickets go on sale, dozens or hundreds of `POST /reserva/hold` requests contend for the **exact same `SeatId`** at the exact same millisecond. Routing that contention straight to PostgreSQL causes row-lock deadlocks, connection pool exhaustion, and cascading latency.
+
+## Solution: Atomic In-Memory Lock Before the Database
+
+1. `TR.API.Reservation` executes `SET seat:{seatId} {reservationId} NX EX 600` on **Redis Stack**.
+2. Because `SET NX` is atomic and single-threaded in Redis:
+   * **Exactly 1 request** acquires the lock, writes `Reservation (AWAITING_PAYMENT)` + `outbox_messages` to `reservation_db`, and returns `201 Created`.
+   * **All `N-1` competing requests** fail lock acquisition in sub-milliseconds and receive `409 Conflict` without ever touching PostgreSQL.
+3. `TR.HW.ReservationOutboxRelay` reads `outbox_messages` and publishes `reservation.v1.hold_created.delayed` to schedule the 10-minute expiration check.
+
+## Step-by-Step Dynamic Diagram
+
+Use the diagram controls below to step through the flow sequentially.
+
+<LikeC4View viewId="saga_seat_hold" height={560} />
+
+## Code References & Evidence
+
+* **Reservation API:** [`components/TR.API.Reservation`](https://github.com/ThallesTeodoro/TicketReserver.IO/tree/master/components/TR.API.Reservation)
+* **Redis Config (`noeviction` + AOF):** [`docker/redis/`](https://github.com/ThallesTeodoro/TicketReserver.IO/tree/master/docker/redis)
+* **Thundering Herd Load Test (`k6`):** [`tests/e2e-load/load-seat-contention.js`](https://github.com/ThallesTeodoro/TicketReserver.IO/blob/master/tests/e2e-load/load-seat-contention.js)
+* **Architecture Decision:** [ADR-002: Redis Lock & `noeviction`](../../adrs/002-redis-lock-noeviction/)

@@ -1,0 +1,286 @@
+model {
+  customer = actor 'Customer / Fan' {
+    description 'Buys tickets via web or mobile app'
+  }
+
+  organizer = actor 'Event Organizer' {
+    description 'Creates venues, events, seat sections, and opens ticket sales'
+  }
+
+  paymentGateway = external 'Payment Gateway' {
+    description 'External payment processor (Stripe / Cielo) supporting charge and void/refund'
+  }
+
+  tr = system 'TicketReserver.IO' {
+    description 'High-concurrency event-driven ticket reservation platform (.NET 10, Kafka, Redis, PostgreSQL)'
+    link https://github.com/ThallesTeodoro/TicketReserver.IO 'GitHub Repository'
+
+    // ================= INGRESS / DMZ =================
+    ingress = gateway 'NGINX API Gateway' {
+      #public_net
+      technology 'NGINX 1.27 Alpine'
+      description 'Single entry point (:80/:443), CORS, path routing, and W3C traceparent propagation'
+      link https://github.com/ThallesTeodoro/TicketReserver.IO/tree/master/docker/ingress 'docker/ingress'
+    }
+
+    // ================= SHARED DIAGNOSTICS =================
+    commonDiag = shared 'TR.Common.Diagnostics' {
+      #dotnet10, #telemetry_net
+      technology '.NET 10 Shared Library'
+      description 'Unified OpenTelemetry traces/metrics, Serilog OTLP logs, and Kafka W3C TraceContext propagator'
+      link https://github.com/ThallesTeodoro/TicketReserver.IO/tree/master/shared/TR.Common.Diagnostics 'shared/TR.Common.Diagnostics'
+    }
+
+    // ================= CATALOG DOMAIN =================
+    catalog = domain 'Catalog Domain (SVC_EVENTOS)' {
+      eventsApi = api 'TR.API.Events' {
+        #dotnet10, #internal_net
+        technology '.NET 10 / Carter / CQRS Lite'
+        description 'Manages venues, events, sectors, ticket tiers, and seat inventory with L1 Redis cache'
+        link https://github.com/ThallesTeodoro/TicketReserver.IO/tree/master/components/TR.API.Events 'components/TR.API.Events'
+
+        domainLayer = layer 'Domain Layer' {
+          description 'Rich entities, Value Objects, invariants, IReadOnlyCollection, zero ORM refs'
+        }
+        appLayer = layer 'Application Layer' {
+          description 'Vertical Slices, native ICommand/IQuery handlers, FluentValidation, static mappings'
+        }
+        infraLayer = layer 'Infrastructure Layer' {
+          description 'EF Core (writes/UoW), Dapper (parameterized reads), Redis, Kafka'
+        }
+        webLayer = layer 'WebApi Layer' {
+          description 'CarterModules, JsonResponse<TData, TError>, Global Exception Middleware'
+        }
+
+        webLayer -> appLayer 'Dispatches commands & queries'
+        appLayer -> domainLayer 'Enforces domain invariants'
+        appLayer -> infraLayer 'Uses repository & publisher ports'
+        infraLayer -> domainLayer 'Maps via Fluent API'
+      }
+
+      eventsDb = database 'catalog_events_db' {
+        #internal_net
+        technology 'PostgreSQL 16 (wal_level=logical)'
+        description 'Logical DB for venues, events, sections, tiers, and seats'
+        link https://github.com/ThallesTeodoro/TicketReserver.IO/tree/master/docker/postgres 'docker/postgres'
+      }
+
+      debezium = worker 'Debezium Kafka Connect' {
+        #cdc, #internal_net
+        technology 'Debezium PostgresConnector (pgoutput)'
+        description 'Streams WAL changes from catalog_events_db into Kafka CDC topics'
+        link https://github.com/ThallesTeodoro/TicketReserver.IO/tree/master/docker/debezium 'docker/debezium'
+      }
+    }
+
+    // ================= SEARCH DOMAIN =================
+    search = domain 'Search Domain (SVC_BUSCA)' {
+      searchApi = api 'TR.API.Search' {
+        #dotnet10, #internal_net
+        technology '.NET 10 / Carter / ElasticSearch Client'
+        description 'Full-text faceted search and Edge N-Gram autocomplete'
+        link https://github.com/ThallesTeodoro/TicketReserver.IO/tree/master/components/TR.API.Search 'components/TR.API.Search'
+      }
+
+      replWorker = worker 'TR.HW.Repl' {
+        #dotnet10, #cdc, #internal_net
+        technology '.NET 10 BackgroundService'
+        description 'Consumes Debezium CDC events from Kafka and indexes documents into ElasticSearch'
+        link https://github.com/ThallesTeodoro/TicketReserver.IO/tree/master/components/TR.HW.Repl 'components/TR.HW.Repl'
+      }
+
+      elastic = search 'ElasticSearch 8' {
+        #internal_net
+        technology 'ElasticSearch 8.x'
+        description 'Search index events_search_v1 with pt_text_analyzer and autocomplete_analyzer'
+        link https://github.com/ThallesTeodoro/TicketReserver.IO/tree/master/docker/elasticsearch 'docker/elasticsearch'
+      }
+    }
+
+    // ================= RESERVATION DOMAIN =================
+    reservation = domain 'Reservation Domain (SVC_RESERVA)' {
+      reservationApi = api 'TR.API.Reservation' {
+        #dotnet10, #saga, #internal_net
+        technology '.NET 10 / Carter / CQRS Lite'
+        description 'Handles /hold (Redis atomic lock), /checkout, and voluntary cancellation'
+        link https://github.com/ThallesTeodoro/TicketReserver.IO/tree/master/components/TR.API.Reservation 'components/TR.API.Reservation'
+      }
+
+      outboxRelay = worker 'TR.HW.ReservationOutboxRelay' {
+        #dotnet10, #resilience, #saga, #internal_net
+        technology '.NET 10 BackgroundService'
+        description 'Polls outbox_messages in reservation_db and publishes guaranteed events to Kafka'
+        link https://github.com/ThallesTeodoro/TicketReserver.IO/tree/master/components/TR.HW.ReservationOutboxRelay 'components/TR.HW.ReservationOutboxRelay'
+      }
+
+      timeoutWorker = worker 'TR.HW.ResTimeout' {
+        #dotnet10, #saga, #internal_net
+        technology '.NET 10 BackgroundService'
+        description 'Consumes delayed hold_created events after 10 min and expires unpaid reservations'
+        link https://github.com/ThallesTeodoro/TicketReserver.IO/tree/master/components/TR.HW.ResTimeout 'components/TR.HW.ResTimeout'
+      }
+
+      compensatorWorker = worker 'TR.HW.ResCompensator' {
+        #dotnet10, #saga, #internal_net
+        technology '.NET 10 BackgroundService'
+        description 'Consumes payment.v1.refunded and marks reservation CANCELLED'
+        link https://github.com/ThallesTeodoro/TicketReserver.IO/tree/master/components/TR.HW.ResCompensator 'components/TR.HW.ResCompensator'
+      }
+
+      reservationDb = database 'reservation_db' {
+        #internal_net
+        technology 'PostgreSQL 16'
+        description 'Logical DB for reservations and transactional outbox_messages table'
+        link https://github.com/ThallesTeodoro/TicketReserver.IO/tree/master/docker/postgres 'docker/postgres'
+      }
+    }
+
+    // ================= PAYMENT DOMAIN =================
+    payment = domain 'Payment Domain (SVC_PAGAMENTO)' {
+      paymentWorker = worker 'TR.HW.Payment' {
+        #dotnet10, #saga, #internal_net
+        technology '.NET 10 BackgroundService'
+        description 'Consumes reservation.v1.checkout_req, processes payment, emits payment.v1.approved'
+        link https://github.com/ThallesTeodoro/TicketReserver.IO/tree/master/components/TR.HW.Payment 'components/TR.HW.Payment'
+      }
+
+      refundWorker = worker 'TR.HW.Refund' {
+        #dotnet10, #saga, #resilience, #internal_net
+        technology '.NET 10 BackgroundService'
+        description 'Auto-Refund Saga: consumes ticketing.v1.failed, voids/refunds via gateway, emits payment.v1.refunded'
+        link https://github.com/ThallesTeodoro/TicketReserver.IO/tree/master/components/TR.HW.Refund 'components/TR.HW.Refund'
+      }
+
+      paymentDb = database 'payment_db' {
+        #internal_net
+        technology 'PostgreSQL 16'
+        description 'Logical DB for payment ledger, inbox deduplication, and refund state'
+        link https://github.com/ThallesTeodoro/TicketReserver.IO/tree/master/docker/postgres 'docker/postgres'
+      }
+    }
+
+    // ================= TICKETING DOMAIN =================
+    ticketing = domain 'Ticketing Domain (SVC_TICKETING)' {
+      ticketingWorker = worker 'TR.HW.Ticketing' {
+        #dotnet10, #saga, #internal_net
+        technology '.NET 10 BackgroundService'
+        description 'Atomically allocates seat & issues HMAC-SHA256 QR ticket; emits ticketing.v1.failed on collision'
+        link https://github.com/ThallesTeodoro/TicketReserver.IO/tree/master/components/TR.HW.Ticketing 'components/TR.HW.Ticketing'
+      }
+
+      ticketingDb = database 'ticketing_db' {
+        #internal_net
+        technology 'PostgreSQL 16'
+        description 'Logical DB with UNIQUE seat allocation constraints and issued tickets'
+        link https://github.com/ThallesTeodoro/TicketReserver.IO/tree/master/docker/postgres 'docker/postgres'
+      }
+    }
+
+    // ================= NOTIFICATION DOMAIN =================
+    notification = domain 'Notification Domain (SVC_NOTIFICACAO)' {
+      notificationWorker = worker 'TR.HW.Notification' {
+        #dotnet10, #saga, #internal_net
+        technology '.NET 10 BackgroundService'
+        description 'Consumes issued and refunded events to dispatch e-mail/push notifications'
+        link https://github.com/ThallesTeodoro/TicketReserver.IO/tree/master/components/TR.HW.Notification 'components/TR.HW.Notification'
+      }
+    }
+
+    // ================= SHARED INFRASTRUCTURE =================
+    redis = cache 'Redis Stack' {
+      #resilience, #internal_net
+      technology 'Redis (noeviction + AOF)'
+      description 'Catalog L1 cache and atomic Seat Hold lock (SET NX EX 600)'
+      link https://github.com/ThallesTeodoro/TicketReserver.IO/tree/master/docker/redis 'docker/redis'
+    }
+
+    kafka = broker 'Apache Kafka (KRaft)' {
+      #resilience, #saga, #internal_net
+      technology 'Kafka 7.6 KRaft'
+      description 'Main event bus: saga topics, delayed TTL topics, CDC topics, and mandatory .DLQ topics'
+      link https://github.com/ThallesTeodoro/TicketReserver.IO/tree/master/docker/kafka 'docker/kafka'
+    }
+
+    // ================= OBSERVABILITY STACK =================
+    observability = domain 'Observability Stack (telemetry-net)' {
+      otelCollector = telemetry 'OpenTelemetry Collector' {
+        #telemetry_net
+        technology 'OTLP gRPC :4317 / HTTP :4318'
+        description 'Ingests, batches, and routes traces, metrics, and logs'
+        link https://github.com/ThallesTeodoro/TicketReserver.IO/tree/master/docker/observability 'docker/observability'
+      }
+      tempo = telemetry 'Grafana Tempo' {
+        #telemetry_net
+        description 'Distributed tracing backend (W3C TraceContext across HTTP & Kafka)'
+      }
+      loki = telemetry 'Grafana Loki' {
+        #telemetry_net
+        description 'Structured Serilog aggregation correlated by TraceID'
+      }
+      prometheus = telemetry 'Prometheus' {
+        #telemetry_net
+        description 'Time-series metrics scraping (Redis lock latency, outbox backlog, saga events)'
+      }
+      grafana = telemetry 'Grafana' {
+        #telemetry_net
+        description 'Unified APM & Business Saga dashboards (:3000)'
+      }
+    }
+  }
+
+  // ================= RELATIONSHIPS =================
+  customer -> tr.ingress 'HTTP/HTTPS (search, hold, checkout)'
+  organizer -> tr.ingress 'HTTP/HTTPS (manage venues & events)'
+
+  tr.ingress -> tr.catalog.eventsApi '/events, /venues'
+  tr.ingress -> tr.search.searchApi '/search, /search/autocomplete'
+  tr.ingress -> tr.reservation.reservationApi '/reserva/hold, /reserva/checkout'
+
+  // Catalog & CDC
+  tr.catalog.eventsApi -> tr.catalog.eventsDb 'Reads & writes (EF Core / Dapper)'
+  tr.catalog.eventsApi -> tr.redis 'L1 cache'
+  tr.catalog.eventsDb -> tr.catalog.debezium 'WAL logical replication' { #cdc }
+  tr.catalog.debezium -> tr.kafka 'Publishes CDC events' { #cdc }
+  tr.kafka -> tr.search.replWorker 'Consumes CDC events' { #cdc }
+  tr.search.replWorker -> tr.search.elastic 'Upserts search index' { #cdc }
+  tr.search.searchApi -> tr.search.elastic 'Queries full-text & autocomplete'
+
+  // Reservation & Outbox
+  tr.reservation.reservationApi -> tr.redis 'SET seat:{id} NX EX 600'
+  tr.reservation.reservationApi -> tr.reservation.reservationDb 'Persists reservation + outbox_messages'
+  tr.reservation.outboxRelay -> tr.reservation.reservationDb 'Polls pending outbox_messages'
+  tr.reservation.outboxRelay -> tr.kafka 'Publishes checkout_req & delayed hold_created' { #async }
+  tr.kafka -> tr.reservation.timeoutWorker 'Delivers hold_created after 10 min' { #async }
+  tr.reservation.timeoutWorker -> tr.reservation.reservationDb 'Marks EXPIRED if unpaid'
+  tr.reservation.timeoutWorker -> tr.redis 'Releases seat lock'
+
+  // Payment & Ticketing Saga
+  tr.kafka -> tr.payment.paymentWorker 'Consumes reservation.v1.checkout_req' { #async }
+  tr.payment.paymentWorker -> paymentGateway 'Processes charge'
+  tr.payment.paymentWorker -> tr.payment.paymentDb 'Saves transaction (Inbox dedup)'
+  tr.payment.paymentWorker -> tr.kafka 'Publishes payment.v1.approved' { #async }
+
+  tr.kafka -> tr.ticketing.ticketingWorker 'Consumes payment.v1.approved' { #async }
+  tr.ticketing.ticketingWorker -> tr.ticketing.ticketingDb 'Allocates seat & issues ticket'
+  tr.ticketing.ticketingWorker -> tr.kafka 'Publishes ticketing.v1.issued' { #async }
+
+  // Auto-Refund Compensation Saga
+  tr.ticketing.ticketingWorker -> tr.kafka 'Publishes ticketing.v1.failed on collision' { #compensation }
+  tr.kafka -> tr.payment.refundWorker 'Consumes ticketing.v1.failed' { #compensation }
+  tr.payment.refundWorker -> paymentGateway 'Calls Void / Refund' { #compensation }
+  tr.payment.refundWorker -> tr.payment.paymentDb 'Updates status to REFUNDED' { #compensation }
+  tr.payment.refundWorker -> tr.kafka 'Publishes payment.v1.refunded' { #compensation }
+  tr.kafka -> tr.reservation.compensatorWorker 'Consumes payment.v1.refunded' { #compensation }
+  tr.reservation.compensatorWorker -> tr.reservation.reservationDb 'Marks reservation CANCELLED' { #compensation }
+
+  // Notifications
+  tr.kafka -> tr.notification.notificationWorker 'Consumes issued & refunded events' { #async }
+
+  // Telemetry
+  tr.observability.otelCollector -> tr.observability.tempo 'Exports traces' { #otlp }
+  tr.observability.otelCollector -> tr.observability.prometheus 'Exposes metrics' { #otlp }
+  tr.observability.otelCollector -> tr.observability.loki 'Pushes logs' { #otlp }
+  tr.observability.grafana -> tr.observability.tempo 'Queries traces' { #otlp }
+  tr.observability.grafana -> tr.observability.prometheus 'Queries metrics' { #otlp }
+  tr.observability.grafana -> tr.observability.loki 'Queries logs' { #otlp }
+}

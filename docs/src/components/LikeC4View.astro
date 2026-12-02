@@ -1,0 +1,12 @@
+---
+import LikeC4Diagram from './LikeC4Diagram';
+
+interface Props {
+  viewId: string;
+  height?: number;
+}
+
+const { viewId, height = 560 } = Astro.props;
+---
+
+<LikeC4Diagram client:only="react" viewId={viewId} height={height} />
