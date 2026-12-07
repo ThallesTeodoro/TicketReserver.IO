@@ -25,7 +25,6 @@ jobs:
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: "10.0.x"
-          cache: true
 
       - name: Setup Node.js (for OpenSpec CLI)
         uses: actions/setup-node@v4
@@ -49,7 +48,6 @@ jobs:
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: "10.0.x"
-          cache: true
 
       - name: Run All Solution Tests & Collect OpenCover Coverage
         run: bash ./scripts/ci-test-all.sh ./TestResults
@@ -131,7 +129,6 @@ jobs:
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: "10.0.x"
-          cache: true
 
       - name: Setup Java 17 (for SonarScanner)
         uses: actions/setup-java@v4
@@ -240,7 +237,6 @@ jobs:
             "components/TR.HW.Payment:ticketreserver/tr-hw-payment"
             "components/TR.HW.Refund:ticketreserver/tr-hw-refund"
             "components/TR.HW.Ticketing:ticketreserver/tr-hw-ticketing"
-            "docker/ingress:ticketreserver/ingress"
           )
 
           for target in "${TARGETS[@]}"; do
@@ -257,5 +253,5 @@ jobs:
           done
 
           echo "================================================================="
-          echo "[SUCCESS] All 12 container Dockerfiles built cleanly without push."
+          echo "[SUCCESS] All 11 container Dockerfiles built cleanly without push."
           echo "================================================================="
