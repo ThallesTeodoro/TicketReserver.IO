@@ -23,7 +23,10 @@
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\..\source\TR.HW.ReservationOutboxRelay\TR.HW.ReservationOutboxRelay.csproj" />
+    <ProjectReference Include="..\..\source\TR.HW.ReservationOutboxRelay.Domain\TR.HW.ReservationOutboxRelay.Domain.csproj" />
+    <ProjectReference Include="..\..\source\TR.HW.ReservationOutboxRelay.Application\TR.HW.ReservationOutboxRelay.Application.csproj" />
+    <ProjectReference Include="..\..\source\TR.HW.ReservationOutboxRelay.Infrastructure\TR.HW.ReservationOutboxRelay.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\source\TR.HW.ReservationOutboxRelay.Worker\TR.HW.ReservationOutboxRelay.Worker.csproj" />
   </ItemGroup>
 
 </Project>

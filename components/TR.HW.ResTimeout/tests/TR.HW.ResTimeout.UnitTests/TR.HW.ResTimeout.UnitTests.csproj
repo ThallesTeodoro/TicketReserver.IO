@@ -23,7 +23,10 @@
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\..\source\TR.HW.ResTimeout\TR.HW.ResTimeout.csproj" />
+    <ProjectReference Include="..\..\source\TR.HW.ResTimeout.Domain\TR.HW.ResTimeout.Domain.csproj" />
+    <ProjectReference Include="..\..\source\TR.HW.ResTimeout.Application\TR.HW.ResTimeout.Application.csproj" />
+    <ProjectReference Include="..\..\source\TR.HW.ResTimeout.Infrastructure\TR.HW.ResTimeout.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\source\TR.HW.ResTimeout.Worker\TR.HW.ResTimeout.Worker.csproj" />
   </ItemGroup>
 
 </Project>

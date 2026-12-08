@@ -1,21 +1,21 @@
 namespace TR.HW.ReservationOutboxRelay.UnitTests.Workers;
 
+using FluentAssertions;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Moq;
-using TR.HW.ReservationOutboxRelay.Configuration;
-using TR.HW.ReservationOutboxRelay.Messaging;
-using TR.HW.ReservationOutboxRelay.Persistence;
-using TR.HW.ReservationOutboxRelay.Workers;
+using TR.HW.ReservationOutboxRelay.Application.Common.Messaging;
+using TR.HW.ReservationOutboxRelay.Application.Features.DispatchOutboxBatch;
+using TR.HW.ReservationOutboxRelay.Infrastructure.Configuration;
+using TR.HW.ReservationOutboxRelay.Worker.Workers;
 
 public class ReservationOutboxRelayWorkerTests
 {
     private readonly Mock<IServiceScopeFactory> _scopeFactoryMock = new();
     private readonly Mock<IServiceScope> _scopeMock = new();
     private readonly Mock<IServiceProvider> _serviceProviderMock = new();
-    private readonly Mock<IOutboxRepository> _outboxRepositoryMock = new();
-    private readonly Mock<IKafkaProducer> _kafkaProducerMock = new();
+    private readonly Mock<ICommandHandler<DispatchOutboxBatchCommand, DispatchOutboxBatchResult>> _handlerMock = new();
     private readonly Mock<ILogger<ReservationOutboxRelayWorker>> _loggerMock = new();
 
     private readonly OutboxRelayOptions _options = new()
@@ -31,8 +31,8 @@ public class ReservationOutboxRelayWorkerTests
     {
         _scopeFactoryMock.Setup(s => s.CreateScope()).Returns(_scopeMock.Object);
         _scopeMock.Setup(s => s.ServiceProvider).Returns(_serviceProviderMock.Object);
-        _serviceProviderMock.Setup(p => p.GetService(typeof(IOutboxRepository)))
-            .Returns(_outboxRepositoryMock.Object);
+        _serviceProviderMock.Setup(p => p.GetService(typeof(ICommandHandler<DispatchOutboxBatchCommand, DispatchOutboxBatchResult>)))
+            .Returns(_handlerMock.Object);
     }
 
     private ReservationOutboxRelayWorker CreateSut()
@@ -42,7 +42,6 @@ public class ReservationOutboxRelayWorkerTests
 
         return new ReservationOutboxRelayWorker(
             _scopeFactoryMock.Object,
-            _kafkaProducerMock.Object,
             optionsMock.Object,
             _loggerMock.Object);
     }
@@ -51,130 +50,38 @@ public class ReservationOutboxRelayWorkerTests
     public async Task ProcessBatchAsync_WhenNoMessages_ShouldReturnZero()
     {
         // Arrange
-        _outboxRepositoryMock
-            .Setup(r => r.GetPendingBatchAsync(_options.BatchSize, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new List<OutboxMessageRecord>());
-
+        _handlerMock
+            .Setup(h => h.HandleAsync(
+                It.Is<DispatchOutboxBatchCommand>(c => c.BatchSize == _options.BatchSize),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new DispatchOutboxBatchResult(0, 0, 0, 0, []));
         var sut = CreateSut();
 
         // Act
         var result = await sut.ProcessBatchAsync();
 
         // Assert
-        Assert.Equal(0, result);
-        _kafkaProducerMock.Verify(k => k.ProduceAsync(It.IsAny<OutboxMessageRecord>(), It.IsAny<CancellationToken>()), Times.Never);
+        result.Should().Be(0);
     }
 
     [Fact]
-    public async Task ProcessBatchAsync_WhenMessageSucceeds_ShouldProduceAndMarkPublished()
+    public async Task ProcessBatchAsync_WhenMessagesDispatched_ShouldReturnTotalFetched()
     {
         // Arrange
-        var message = new OutboxMessageRecord(
-            Guid.NewGuid(),
-            Guid.NewGuid(),
-            "reservation.checkout_req",
-            "Reservation",
-            Guid.NewGuid(),
-            "{\"amount\":100}",
-            0,
-            DateTime.UtcNow,
-            0,
-            0,
-            null,
-            null,
-            DateTime.UtcNow);
-
-        _outboxRepositoryMock
-            .Setup(r => r.GetPendingBatchAsync(_options.BatchSize, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new List<OutboxMessageRecord> { message });
-
+        _handlerMock
+            .Setup(h => h.HandleAsync(
+                It.Is<DispatchOutboxBatchCommand>(c =>
+                    c.BatchSize == _options.BatchSize &&
+                    c.MaxRetries == _options.MaxRetries &&
+                    c.RetryBaseDelaySeconds == _options.RetryBaseDelaySeconds),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new DispatchOutboxBatchResult(2, 2, 0, 0, ["reservation.v1.checkout_req"]));
         var sut = CreateSut();
 
         // Act
         var result = await sut.ProcessBatchAsync();
 
         // Assert
-        Assert.Equal(1, result);
-        _kafkaProducerMock.Verify(k => k.ProduceAsync(message, It.IsAny<CancellationToken>()), Times.Once);
-        _outboxRepositoryMock.Verify(r => r.MarkAsPublishedAsync(message.Id, It.IsAny<DateTime>(), It.IsAny<CancellationToken>()), Times.Once);
-    }
-
-    [Fact]
-    public async Task ProcessSingleMessageAsync_WhenProduceFails_AndRetriesRemain_ShouldIncrementRetry()
-    {
-        // Arrange
-        var message = new OutboxMessageRecord(
-            Guid.NewGuid(),
-            Guid.NewGuid(),
-            "reservation.checkout_req",
-            "Reservation",
-            Guid.NewGuid(),
-            "{}",
-            0,
-            DateTime.UtcNow,
-            0,
-            1, // RetryCount = 1
-            null,
-            null,
-            DateTime.UtcNow);
-
-        _kafkaProducerMock
-            .Setup(k => k.ProduceAsync(message, It.IsAny<CancellationToken>()))
-            .ThrowsAsync(new Exception("Falha de rede com o Kafka"));
-
-        var sut = CreateSut();
-
-        // Act
-        await sut.ProcessSingleMessageAsync(_outboxRepositoryMock.Object, message, CancellationToken.None);
-
-        // Assert
-        _outboxRepositoryMock.Verify(r => r.IncrementRetryAsync(
-            message.Id,
-            "Falha de rede com o Kafka",
-            4, // (1 + 1) * 2 = 4
-            It.IsAny<CancellationToken>()), Times.Once);
-
-        _outboxRepositoryMock.Verify(r => r.MarkAsFailedAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<DateTime>(), It.IsAny<CancellationToken>()), Times.Never);
-    }
-
-    [Fact]
-    public async Task ProcessSingleMessageAsync_WhenMaxRetriesExceeded_ShouldSendToDlqAndMarkAsFailed()
-    {
-        // Arrange
-        var message = new OutboxMessageRecord(
-            Guid.NewGuid(),
-            Guid.NewGuid(),
-            "reservation.checkout_req",
-            "Reservation",
-            Guid.NewGuid(),
-            "{}",
-            0,
-            DateTime.UtcNow,
-            0,
-            4, // RetryCount = 4 (4 + 1 >= 5 = MaxRetries)
-            null,
-            null,
-            DateTime.UtcNow);
-
-        _kafkaProducerMock
-            .Setup(k => k.ProduceAsync(message, It.IsAny<CancellationToken>()))
-            .ThrowsAsync(new Exception("Falha permanente de conexão"));
-
-        var sut = CreateSut();
-
-        // Act
-        await sut.ProcessSingleMessageAsync(_outboxRepositoryMock.Object, message, CancellationToken.None);
-
-        // Assert
-        _kafkaProducerMock.Verify(k => k.ProduceToDeadLetterQueueAsync(
-            message,
-            "Falha permanente de conexão",
-            It.IsAny<CancellationToken>()), Times.Once);
-
-        _outboxRepositoryMock.Verify(r => r.MarkAsFailedAsync(
-            message.Id,
-            "Falha permanente de conexão",
-            It.IsAny<DateTime>(),
-            It.IsAny<CancellationToken>()), Times.Once);
+        result.Should().Be(2);
     }
 }

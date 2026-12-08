@@ -4,20 +4,23 @@ using System.Text;
 using System.Text.Json;
 using Confluent.Kafka;
 using FluentAssertions;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Moq;
-using TR.HW.ResTimeout.Caching;
-using TR.HW.ResTimeout.Configuration;
-using TR.HW.ResTimeout.Messaging;
-using TR.HW.ResTimeout.Persistence;
-using TR.HW.ResTimeout.Workers;
+using TR.HW.ResTimeout.Application.Common.Messaging;
+using TR.HW.ResTimeout.Application.Features.ProcessTimeout;
+using TR.HW.ResTimeout.Worker.Configuration;
+using TR.HW.ResTimeout.Worker.Messaging;
+using TR.HW.ResTimeout.Worker.Workers;
 
 public class ReservationTimeoutWorkerTests
 {
+    private readonly Mock<IServiceScopeFactory> _scopeFactoryMock = new();
+    private readonly Mock<IServiceScope> _scopeMock = new();
+    private readonly Mock<IServiceProvider> _serviceProviderMock = new();
+    private readonly Mock<ICommandHandler<ProcessReservationTimeoutCommand, ProcessReservationTimeoutResult>> _handlerMock = new();
     private readonly Mock<IKafkaConsumer> _kafkaConsumerMock = new();
-    private readonly Mock<IReservationTimeoutRepository> _repositoryMock = new();
-    private readonly Mock<ISeatLockManager> _seatLockManagerMock = new();
     private readonly Mock<ILogger<ReservationTimeoutWorker>> _loggerMock = new();
     private readonly KafkaConsumerOptions _options = new()
     {
@@ -28,22 +31,24 @@ public class ReservationTimeoutWorkerTests
 
     public ReservationTimeoutWorkerTests()
     {
+        _scopeFactoryMock.Setup(s => s.CreateScope()).Returns(_scopeMock.Object);
+        _scopeMock.Setup(s => s.ServiceProvider).Returns(_serviceProviderMock.Object);
+        _serviceProviderMock.Setup(p => p.GetService(typeof(ICommandHandler<ProcessReservationTimeoutCommand, ProcessReservationTimeoutResult>)))
+            .Returns(_handlerMock.Object);
+
         _sut = new ReservationTimeoutWorker(
+            _scopeFactoryMock.Object,
             _kafkaConsumerMock.Object,
-            _repositoryMock.Object,
-            _seatLockManagerMock.Object,
             Options.Create(_options),
             _loggerMock.Object);
     }
 
     [Fact]
-    public async Task ProcessMessageAsync_WhenAwaitingPayment_ShouldExpireReservationAndReleaseSeatLocks()
+    public async Task ProcessMessageAsync_WhenValidMessage_ShouldDispatchCommandToHandler()
     {
+        // Arrange
         var reservationId = Guid.NewGuid();
-        var eventId = Guid.NewGuid();
-        var seatId = Guid.NewGuid();
         var messageId = "msg-123";
-
         var payload = JsonSerializer.Serialize(new
         {
             id = messageId,
@@ -67,191 +72,31 @@ public class ReservationTimeoutWorkerTests
             }
         };
 
-        var reservationData = new ReservationTimeoutData(
-            reservationId,
-            "AWAITING_PAYMENT",
-            eventId,
-            Guid.NewGuid(),
-            [new ReservationSeatItemData(seatId, "A-1")]);
+        _handlerMock
+            .Setup(h => h.HandleAsync(
+                It.Is<ProcessReservationTimeoutCommand>(c =>
+                    c.ReservationId == reservationId &&
+                    c.MessageId == messageId &&
+                    c.ConsumerGroup == _options.GroupId),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ProcessReservationTimeoutResult(TimeoutProcessingOutcome.Expired, 1));
 
-        _repositoryMock.Setup(r => r.IsMessageProcessedAsync(messageId, _options.GroupId, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(false);
-
-        _repositoryMock.Setup(r => r.GetReservationAsync(reservationId, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(reservationData);
-
-        _repositoryMock.Setup(r => r.ExpireReservationAsync(reservationId, messageId, _options.GroupId, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(true);
-
+        // Act
         await _sut.ProcessMessageAsync(consumeResult, CancellationToken.None);
 
-        _repositoryMock.Verify(r => r.ExpireReservationAsync(reservationId, messageId, _options.GroupId, It.IsAny<CancellationToken>()), Times.Once);
-        _seatLockManagerMock.Verify(s => s.ReleaseSeatLocksAsync(eventId, It.Is<IEnumerable<Guid>>(ids => ids.Contains(seatId)), reservationId, It.IsAny<CancellationToken>()), Times.Once);
+        // Assert
+        _handlerMock.Verify(h => h.HandleAsync(
+            It.Is<ProcessReservationTimeoutCommand>(c =>
+                c.ReservationId == reservationId &&
+                c.MessageId == messageId &&
+                c.ConsumerGroup == _options.GroupId),
+            It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
-    public async Task ProcessMessageAsync_WhenProcessingPayment_ShouldNotExpireOrReleaseLocks()
+    public async Task ProcessMessageAsync_WhenInvalidJson_ShouldSendToDlqAndNotInvokeHandler()
     {
-        var reservationId = Guid.NewGuid();
-        var eventId = Guid.NewGuid();
-        var seatId = Guid.NewGuid();
-        var messageId = "msg-456";
-
-        var payload = JsonSerializer.Serialize(new
-        {
-            id = messageId,
-            aggregateId = reservationId,
-            eventType = "reservation.hold_created"
-        });
-
-        var consumeResult = new ConsumeResult<string, string>
-        {
-            Topic = _options.Topic,
-            Partition = 0,
-            Offset = 101,
-            Message = new Message<string, string>
-            {
-                Key = reservationId.ToString(),
-                Value = payload
-            }
-        };
-
-        var reservationData = new ReservationTimeoutData(
-            reservationId,
-            "PROCESSING_PAYMENT",
-            eventId,
-            Guid.NewGuid(),
-            [new ReservationSeatItemData(seatId, "A-1")]);
-
-        _repositoryMock.Setup(r => r.IsMessageProcessedAsync(messageId, _options.GroupId, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(false);
-
-        _repositoryMock.Setup(r => r.GetReservationAsync(reservationId, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(reservationData);
-
-        await _sut.ProcessMessageAsync(consumeResult, CancellationToken.None);
-
-        _repositoryMock.Verify(r => r.ExpireReservationAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
-        _seatLockManagerMock.Verify(s => s.ReleaseSeatLocksAsync(It.IsAny<Guid>(), It.IsAny<IEnumerable<Guid>>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
-        _repositoryMock.Verify(r => r.RecordProcessedMessageAsync(messageId, _options.GroupId, "reservation.v1.hold_created.delayed", It.IsAny<CancellationToken>()), Times.Once);
-    }
-
-    [Fact]
-    public async Task ProcessMessageAsync_WhenConfirmed_ShouldNotExpireOrReleaseLocks()
-    {
-        var reservationId = Guid.NewGuid();
-        var messageId = "msg-789";
-
-        var payload = JsonSerializer.Serialize(new
-        {
-            id = messageId,
-            aggregateId = reservationId
-        });
-
-        var consumeResult = new ConsumeResult<string, string>
-        {
-            Topic = _options.Topic,
-            Partition = 0,
-            Offset = 102,
-            Message = new Message<string, string>
-            {
-                Key = reservationId.ToString(),
-                Value = payload
-            }
-        };
-
-        var reservationData = new ReservationTimeoutData(
-            reservationId,
-            "CONFIRMED",
-            Guid.NewGuid(),
-            Guid.NewGuid(),
-            []);
-
-        _repositoryMock.Setup(r => r.IsMessageProcessedAsync(messageId, _options.GroupId, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(false);
-
-        _repositoryMock.Setup(r => r.GetReservationAsync(reservationId, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(reservationData);
-
-        await _sut.ProcessMessageAsync(consumeResult, CancellationToken.None);
-
-        _repositoryMock.Verify(r => r.ExpireReservationAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
-        _seatLockManagerMock.Verify(s => s.ReleaseSeatLocksAsync(It.IsAny<Guid>(), It.IsAny<IEnumerable<Guid>>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
-        _repositoryMock.Verify(r => r.RecordProcessedMessageAsync(messageId, _options.GroupId, "reservation.v1.hold_created.delayed", It.IsAny<CancellationToken>()), Times.Once);
-    }
-
-    [Fact]
-    public async Task ProcessMessageAsync_WhenAlreadyInInbox_ShouldSkipProcessing()
-    {
-        var reservationId = Guid.NewGuid();
-        var messageId = "msg-inbox-dup";
-
-        var payload = JsonSerializer.Serialize(new
-        {
-            id = messageId,
-            aggregateId = reservationId
-        });
-
-        var consumeResult = new ConsumeResult<string, string>
-        {
-            Topic = _options.Topic,
-            Partition = 0,
-            Offset = 103,
-            Message = new Message<string, string>
-            {
-                Key = reservationId.ToString(),
-                Value = payload
-            }
-        };
-
-        _repositoryMock.Setup(r => r.IsMessageProcessedAsync(messageId, _options.GroupId, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(true);
-
-        await _sut.ProcessMessageAsync(consumeResult, CancellationToken.None);
-
-        _repositoryMock.Verify(r => r.GetReservationAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
-        _repositoryMock.Verify(r => r.ExpireReservationAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
-    }
-
-    [Fact]
-    public async Task ProcessMessageAsync_WhenReservationNotFound_ShouldRecordInboxAndSkip()
-    {
-        var reservationId = Guid.NewGuid();
-        var messageId = "msg-notfound";
-
-        var payload = JsonSerializer.Serialize(new
-        {
-            id = messageId,
-            aggregateId = reservationId
-        });
-
-        var consumeResult = new ConsumeResult<string, string>
-        {
-            Topic = _options.Topic,
-            Partition = 0,
-            Offset = 104,
-            Message = new Message<string, string>
-            {
-                Key = reservationId.ToString(),
-                Value = payload
-            }
-        };
-
-        _repositoryMock.Setup(r => r.IsMessageProcessedAsync(messageId, _options.GroupId, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(false);
-
-        _repositoryMock.Setup(r => r.GetReservationAsync(reservationId, It.IsAny<CancellationToken>()))
-            .ReturnsAsync((ReservationTimeoutData?)null);
-
-        await _sut.ProcessMessageAsync(consumeResult, CancellationToken.None);
-
-        _repositoryMock.Verify(r => r.RecordProcessedMessageAsync(messageId, _options.GroupId, "reservation.v1.hold_created.delayed", It.IsAny<CancellationToken>()), Times.Once);
-        _repositoryMock.Verify(r => r.ExpireReservationAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
-    }
-
-    [Fact]
-    public async Task ProcessMessageAsync_WhenInvalidJson_ShouldSendToDlq()
-    {
+        // Arrange
         var consumeResult = new ConsumeResult<string, string>
         {
             Topic = _options.Topic,
@@ -264,8 +109,10 @@ public class ReservationTimeoutWorkerTests
             }
         };
 
+        // Act
         await _sut.ProcessMessageAsync(consumeResult, CancellationToken.None);
 
+        // Assert
         _kafkaConsumerMock.Verify(k => k.SendToDlqAsync(
             "invalid-key",
             "NOT_A_VALID_JSON",
@@ -273,26 +120,21 @@ public class ReservationTimeoutWorkerTests
             It.IsAny<Headers>(),
             It.IsAny<CancellationToken>()), Times.Once);
 
-        _repositoryMock.Verify(r => r.IsMessageProcessedAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+        _handlerMock.Verify(h => h.HandleAsync(It.IsAny<ProcessReservationTimeoutCommand>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]
     public async Task ProcessMessageAsync_WhenTraceparentPresent_ShouldProcessWithoutError()
     {
+        // Arrange
         var reservationId = Guid.NewGuid();
         var messageId = "msg-trace";
         var traceparent = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01";
-
         var payload = JsonSerializer.Serialize(new
         {
             id = messageId,
             aggregateId = reservationId
         });
-
-        var headers = new Headers
-        {
-            { "traceparent", Encoding.UTF8.GetBytes(traceparent) }
-        };
 
         var consumeResult = new ConsumeResult<string, string>
         {
@@ -303,15 +145,23 @@ public class ReservationTimeoutWorkerTests
             {
                 Key = reservationId.ToString(),
                 Value = payload,
-                Headers = headers
+                Headers = new Headers
+                {
+                    { "traceparent", Encoding.UTF8.GetBytes(traceparent) }
+                }
             }
         };
 
-        _repositoryMock.Setup(r => r.IsMessageProcessedAsync(messageId, _options.GroupId, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(true);
+        _handlerMock
+            .Setup(h => h.HandleAsync(It.IsAny<ProcessReservationTimeoutCommand>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ProcessReservationTimeoutResult(TimeoutProcessingOutcome.AlreadyProcessed));
 
+        // Act
         await _sut.ProcessMessageAsync(consumeResult, CancellationToken.None);
 
-        _repositoryMock.Verify(r => r.IsMessageProcessedAsync(messageId, _options.GroupId, It.IsAny<CancellationToken>()), Times.Once);
+        // Assert
+        _handlerMock.Verify(h => h.HandleAsync(
+            It.Is<ProcessReservationTimeoutCommand>(c => c.ReservationId == reservationId && c.MessageId == messageId),
+            It.IsAny<CancellationToken>()), Times.Once);
     }
 }
